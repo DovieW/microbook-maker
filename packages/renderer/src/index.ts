@@ -80,7 +80,8 @@ export async function fingerprint(): Promise<Record<string, string>> {
   const fontPaths = [
     ...new Set(execFileSync('fc-list', ['-f', '%{file}\n'], { encoding: 'utf8' }).trim().split('\n')),
   ].sort();
-  const fontBytes = await Promise.all(fontPaths.map((p) => fs.readFile(p)));
+  const fontHash = createHash('sha256');
+  for (const font of fontPaths) fontHash.update(await fs.readFile(font));
   const sources = await Promise.all(
     [
       'dist/book.js',
@@ -102,7 +103,7 @@ export async function fingerprint(): Promise<Record<string, string>> {
   );
   return {
     chromium: await (await getBrowser()).version(),
-    fonts: hash(Buffer.concat(fontBytes)),
+    fonts: fontHash.digest('hex'),
     classic: hash(sources[1]),
     source: hash(Buffer.concat(sources)),
     pretextClassic: '0.0.6',

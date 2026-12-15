@@ -31,6 +31,9 @@ import { Storage } from './storage.ts';
 const root = path.resolve(process.env.MICROBOOK_ROOT || process.cwd());
 const store = new Storage(path.resolve(process.env.MICROBOOK_DATA_DIR || path.join(root, 'data')));
 await store.init();
+// Release temporary JSON strings and source arrays before accepting traffic.
+// Only the production image opts in, and never during a request.
+if (store.documents.size || store.jobs.size) global.gc?.();
 const imageCache = new ImageOutputCache(path.join(store.generated, 'image-cache'));
 const app = express();
 app.disable('x-powered-by');

@@ -1,3 +1,4 @@
+import { packArrays } from './idle.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -68,6 +69,7 @@ export class Storage {
           this.documents.set(id, doc);
           if (doc.format === 'epub' && (doc.importRevision || 0) < IMPORT_REVISION)
             await this.refreshImport(doc);
+          else packArrays(doc, ['blocks', 'sections', 'assets', 'navigation', 'pageList', 'pdfPages']);
         }
       } catch (error) {
         console.warn(`Cannot read document ${id}:`, (error as Error).message);
@@ -91,6 +93,7 @@ export class Storage {
           await fs.access(path.join(this.renderDir(id), 'output.pdf'));
           if (job.result?.booklet) await fs.access(path.join(this.renderDir(id), 'reading.pdf'));
           await fs.access(path.join(this.renderDir(id), 'result.json'));
+          if (job.result) packArrays(job.result, ['cells', 'navigation', 'sectionRegions', 'imageRegions']);
         }
         this.jobs.set(id, job);
       } catch (error) {

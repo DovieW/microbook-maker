@@ -2,7 +2,7 @@
   "name": "@microbook/renderer",
   "private": true,
   "type": "module",
-  "version": "2.5.2",
+  "version": "2.5.3-rc.1",
   "exports": {
     ".": "./src/index.ts"
   },

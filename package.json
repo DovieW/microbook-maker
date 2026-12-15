@@ -1,6 +1,6 @@
 {
   "name": "microbook-maker",
-  "version": "2.5.2",
+  "version": "2.5.3-rc.1",
   "private": true,
   "type": "module",
   "workspaces": [

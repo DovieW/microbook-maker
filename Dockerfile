@@ -61,4 +61,4 @@ RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils &
 EXPOSE 7777
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s CMD node -e "fetch('http://127.0.0.1:7777/api/health').then(r=>r.json()).then(h=>process.exit(h.rendererReady?0:1)).catch(()=>process.exit(1))"
-ENTRYPOINT ["node", "dist/server.js"]
+ENTRYPOINT ["node", "--expose-gc", "dist/server.js"]
