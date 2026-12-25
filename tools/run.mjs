@@ -390,6 +390,12 @@ async function smoke() {
   );
 }
 try {
+  const shard = option('ui-shard');
+  if (args.includes('--ui-shard')) {
+    const match = /^(\d+)\/(\d+)$/.exec(shard || '');
+    if (command !== 'test' || !match || +match[1] < 1 || +match[1] > +match[2] || args.includes('--skip-ui'))
+      throw Error('Use test --ui-shard N/M with 1 <= N <= M');
+  }
   if (command === 'check') {
     run('npm', ['run', 'typecheck']);
     run('npm', ['test']);
@@ -479,11 +485,18 @@ try {
       );
     }
   } else if (command === 'check' || command === 'test') {
-    await smoke();
-    await reliability();
-    await boundaryCases();
-    run('npm', ['run', 'test:ui'], { MB_TEST_URL: base, MB_REPORT_DIR: out });
-    if (option('suite') === 'full') {
+    if (!shard) {
+      await smoke();
+      await reliability();
+      await boundaryCases();
+    }
+    if (!args.includes('--skip-ui')) {
+      run('npm', ['run', 'test:ui', ...(shard ? ['--', '--shard=' + shard] : [])], {
+        MB_TEST_URL: base,
+        MB_REPORT_DIR: out,
+      });
+    }
+    if (!shard && option('suite') === 'full') {
       run('node', ['tools/verify-classic-batching.mjs', base, path.join(out, 'classic-batching')]);
       const corpus = await publicBooks();
       for (const book of corpus) {

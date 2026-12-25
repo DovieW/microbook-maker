@@ -4,20 +4,42 @@ on:
   push:
     branches: [master, main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      full:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
-  quick:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [render, 1, 2, 3, 4]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Controlled quick suite
-        run: npm run mb -- check --out .artifacts/ci-quick
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - name: Check release version
+        if: inputs.full && matrix.part == 'render' && startsWith(github.ref, 'refs/tags/')
+        run: node -e "const p=require('./package.json'); if(process.env.GITHUB_REF_NAME !== 'v'+p.version) throw Error('Tag must match package version')"
+      - uses: actions/cache@v4
+        if: inputs.full && matrix.part == 'render'
         with:
-          name: quick-verification
-          path: .artifacts/ci-quick
+          path: .cache/public-books
+          key: public-books-${{ hashFiles('tests/public-books.json') }}
+      - name: Type, unit and render checks
+        if: matrix.part == 'render'
+        run: npm run mb -- check --skip-ui ${{ inputs.full && '--suite full' || '' }} --out .artifacts/verify
+      - name: Browser tests
+        if: matrix.part != 'render'
+        run: npm run mb -- test --ui-shard ${{ matrix.part }}/4 --out .artifacts/verify
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: verification-${{ matrix.part }}
+          path: .artifacts/verify
+          retention-days: 1

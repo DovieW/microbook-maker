@@ -55,8 +55,7 @@ Node.js 24+ and Docker:
 ```sh
 npm run mb -- setup
 npm run mb -- dev --no-build
-npm run mb -- check
-npm run mb -- test --no-build --suite full
+npm run mb -- check --suite full
 ```
 
 For native development, run `npm ci --ignore-scripts`, `npm run build`, and `npm run dev`. Chrome or Chromium must be installed; set `PUPPETEER_EXECUTABLE_PATH` if it isn’t found automatically.

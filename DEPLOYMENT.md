@@ -34,8 +34,7 @@ Use the same compose project name as an existing installation to retain its name
 Build the runtime image after verification:
 
 ```sh
-npm run mb -- check
-npm run mb -- test --no-build --suite full
+npm run mb -- check --suite full
 docker build --target runtime -t microbook-maker:release-candidate .
 ```
 
@@ -59,7 +58,7 @@ After the candidate and a physical duplex/folding check are accepted, stop the o
 
 For rollback, stop the new container, restore the recorded old image and both volume snapshots, and restart with the original configuration. Do not rely on a mutable `latest` tag as the rollback identifier. Never use `docker compose down -v` during an upgrade.
 
-CI runs the quick suite for changes. Release tags run the full corpus/browser suite before an image is published. A successful CI run does not switch a running TrueNAS installation.
+CI splits browser tests across four isolated jobs. Type checks, unit tests and render checks run alongside them. Release tags also check the full book corpus and both native images before publication. To reproduce a browser job, run `npm run mb -- test --ui-shard 1/4` with the corresponding shard number. A successful CI run does not switch a running TrueNAS installation.
 
 ## Health and logs
 

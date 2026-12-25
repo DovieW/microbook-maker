@@ -9,28 +9,9 @@ env:
   IMAGE_NAME: dovieuu/microbook-maker
 jobs:
   verify:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: Check release version
-        if: startsWith(github.ref, 'refs/tags/')
-        run: node -e "const p=require('./package.json'); if(process.env.GITHUB_REF_NAME !== 'v'+p.version) throw Error('Tag must match package version')"
-      - uses: actions/cache@v4
-        with:
-          path: .cache/public-books
-          key: public-books-${{ hashFiles('tests/public-books.json') }}
-      - name: Quick checks
-        run: npm run mb -- check --out .artifacts/release-quick
-      - name: Full corpus and browser checks
-        run: npm run mb -- test --no-build --suite full --out .artifacts/release-full
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: release-verification
-          path: .artifacts/release-*
+    uses: ./.github/workflows/check.yml
+    with:
+      full: true
 
   build-image:
     strategy:
