@@ -33,6 +33,12 @@ export function WorkspaceSidebar({ w, narrow }: { w: Workspace; narrow: boolean 
   useEffect(() => {
     if (tab === 'books') void w.showLibrary();
   }, [tab, w.doc?.id, w.doc?.lastRenderId]);
+  useEffect(() => {
+    if (tab !== 'books' || !(w.libraryLoading || w.libraryError)) return;
+    const retry = () => void w.showLibrary();
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [tab, w.libraryLoading, w.libraryError, w.showLibrary]);
   const leaveHistory = () => {
     if (w.doc) w.setTab('layout');
     if (narrow) w.setMobileOpen(false);
