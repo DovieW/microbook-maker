@@ -18,8 +18,13 @@ Browser tests cover import mode defaults, browser drafts surviving reload, Apply
 
 The multi-side Classic fixture verifies all 42 occupied cells across 3 printed sides (2 duplex sheets), including transitions at cells 16 and 32. The physical print check remains a separate release step: printer feed/duplex direction, physical margins, tiny-text legibility, and folding/cutting cannot be established by a headless browser.
 
-Current measured results and any release-candidate limitations are recorded in `RELEASE_NOTES.md` after verification.
+Record release-specific results and limitations in `RELEASE_NOTES.md`. See the [release checklist](RELEASE_CHECKLIST.md) for publication checks.
 
+## Open verification work
+
+- Compare the reported print spill against the original and regenerated PDFs at the affected sheet, side, and cell. Record the browser and settings, then turn any reproducible failure into a synthetic fixture. Track fold bounds and print readiness in [#67](https://github.com/DovieW/microbook-maker/issues/67) and [#68](https://github.com/DovieW/microbook-maker/issues/68).
+- Measure import, pagination, image processing, PDF writing, and preview loading on representative hosted and self-hosted books. For metadata-only Apply, compare the reused layout against a full render and check that header size, cell positions, and text coverage match. See [#81](https://github.com/DovieW/microbook-maker/issues/81) and [#77](https://github.com/DovieW/microbook-maker/issues/77).
+- Verify that drafts and the last usable preview survive reloads and failed renders. Keep related work on keyboard access and portable projects in [#76](https://github.com/DovieW/microbook-maker/issues/76), [#78](https://github.com/DovieW/microbook-maker/issues/78), and [#74](https://github.com/DovieW/microbook-maker/issues/74).
 
 ## Native Chrome printing
 
