@@ -1350,7 +1350,7 @@ summary > span {
   align-items: flex-start;
   gap: 5px;
 }
-.kept-row > button {
+.kept-row > button:not(.history-download) {
   padding: 7px 0;
   text-align: left;
   font-size: 11px;
@@ -1670,13 +1670,17 @@ summary > span {
 .history-heading button {
   font-size: 11px;
 }
-.idle-apply,
-.keep-current {
-  width: 100%;
+.apply-actions > button {
+  flex: 1;
+  min-width: 0;
 }
 .keep-current {
-  margin-bottom: 10px;
   border-color: var(--line);
+}
+.sidebar-action .revert-changes {
+  justify-self: start;
+  font-size: 12px;
+  padding: 4px 0;
 }
 
 .sidebar-body {
@@ -3314,4 +3318,9 @@ html[data-spoiler-free='true'] .pdfViewer .textLayer {
 .pdf-pages-pane .section-mini-preview {
   max-height: 360px;
   overflow: auto;
+}
+
+.book-row .history-download {
+  flex: none;
+  padding: 5px;
 }

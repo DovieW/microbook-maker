@@ -190,6 +190,7 @@ test('failed Apply and stale replies preserve the selected PDF; explicit metadat
   await expect(page.getByLabel('Title', { exact: true })).toHaveValue('A Little Journey');
   await expect(page.getByLabel('Year', { exact: true })).toHaveValue('1900');
   await page.getByLabel('Line height', { exact: true }).fill('0');
+  await page.getByLabel('Line height', { exact: true }).blur();
   await expect(page.getByLabel('Line height', { exact: true })).toHaveValue('1');
 });
 

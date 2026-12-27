@@ -17,7 +17,7 @@ import {
   type RenderJob,
   type Asset,
 } from '@microbook/core';
-const fingerprint = { renderer: 'hosted-browser-5' };
+const fingerprint = { renderer: 'hosted-browser-6' };
 const active = new Map<string, AbortController>();
 let queue = Promise.resolve();
 const channel = new BroadcastChannel('microbook-render-jobs');

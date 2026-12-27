@@ -43,6 +43,15 @@ export function WorkspaceSidebar({ w, narrow }: { w: Workspace; narrow: boolean 
     if (w.doc) w.setTab('layout');
     if (narrow) w.setMobileOpen(false);
   };
+  const failed = ['failed', 'cancelled', 'interrupted'].includes(w.job?.status || '');
+  const unapplied = w.dirty || failed;
+  const applyLabel = unapplied
+    ? w.error || w.job?.error || failed
+      ? 'Retry'
+      : 'Apply'
+    : w.updateAvailable
+      ? 'Update layout'
+      : 'Apply';
   const contents = (
     <>
       {tab === 'books' ? (
@@ -109,6 +118,7 @@ export function WorkspaceSidebar({ w, narrow }: { w: Workspace; narrow: boolean 
       </div>
       {(w.doc || w.error || w.busy || w.active) && (
         <div className="sidebar-action">
+          {!w.busy && !w.active && (w.error || w.job?.error) && <p role="alert">{w.error || w.job?.error}</p>}
           {w.kept ? (
             <>
               <span className="muted">Kept version</span>
@@ -127,48 +137,38 @@ export function WorkspaceSidebar({ w, narrow }: { w: Workspace; narrow: boolean 
                 />
               ) : (
                 <>
-                  {(w.error || w.job?.error) && <p role="alert">{w.error || w.job?.error}</p>}
-                  {w.dirty ||
-                  w.job?.status === 'failed' ||
-                  w.job?.status === 'cancelled' ||
-                  w.job?.status === 'interrupted' ? (
-                    <div className="apply-actions">
-                      <button disabled={!w.preview} onClick={w.revert}>
-                        Revert changes
-                      </button>
-                      <ApplyButton
-                        className="primary"
-                        disabled={!w.doc || !w.metadata}
-                        successSerial={w.applySuccessSerial}
-                        onClick={() =>
-                          w.doc && w.metadata && void w.apply(w.doc, w.draft, w.metadata, undefined, true)
-                        }
-                      >
-                        {w.error ||
-                        w.job?.error ||
-                        ['failed', 'cancelled', 'interrupted'].includes(w.job?.status || '')
-                          ? 'Retry'
-                          : 'Apply'}
-                      </ApplyButton>
-                    </div>
-                  ) : w.updateAvailable ? (
-                    <div className="apply-actions">
-                      <span>Update layout available</span>
-                      <ApplyButton
-                        className="primary"
-                        successSerial={w.applySuccessSerial}
-                        onClick={() =>
-                          w.doc && w.metadata && void w.apply(w.doc, w.draft, w.metadata, undefined, true)
-                        }
-                      >
-                        Update layout
-                      </ApplyButton>
-                    </div>
-                  ) : (
-                    <ApplyButton className="primary idle-apply" disabled successSerial={w.applySuccessSerial}>
-                      Apply
-                    </ApplyButton>
+                  {unapplied && (
+                    <button className="revert-changes" disabled={!w.preview} onClick={w.revert}>
+                      Revert changes
+                    </button>
                   )}
+                  {!unapplied && w.updateAvailable && <span className="muted">Update layout available</span>}
+                  <div className="apply-actions">
+                    {w.preview && (
+                      <button
+                        className="keep-current"
+                        disabled={w.dirty || !!w.preview.saved}
+                        title={
+                          w.dirty
+                            ? 'Apply changes before keeping this version'
+                            : 'Preserve this PDF and its settings as a named version in History'
+                        }
+                        onClick={() => void w.updateVersion(w.preview!.id, { saved: true })}
+                      >
+                        {w.preview.saved ? 'Version kept' : 'Keep version'}
+                      </button>
+                    )}
+                    <ApplyButton
+                      className="primary"
+                      disabled={!(unapplied || w.updateAvailable) || !w.doc || !w.metadata}
+                      successSerial={w.applySuccessSerial}
+                      onClick={() =>
+                        w.doc && w.metadata && void w.apply(w.doc, w.draft, w.metadata, undefined, true)
+                      }
+                    >
+                      {applyLabel}
+                    </ApplyButton>
+                  </div>
                 </>
               )}
             </>

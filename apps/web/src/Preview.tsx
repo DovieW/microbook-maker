@@ -89,6 +89,7 @@ export function Preview(props: Props) {
     events: EventBus;
     find: PDFFindController;
     pdf: PDFDocumentProxy;
+    generation: number;
   }>();
   const [loading, setLoading] = useState(true);
   const [ready, setReady] = useState('');
@@ -105,8 +106,20 @@ export function Preview(props: Props) {
   const revealReady = useRef<() => void>(() => {});
   const preloadPages = useRef<(through: number, restart?: boolean) => void>(() => {});
   const lastPosition = useRef<ReadingPosition | undefined>(undefined);
+  const viewerGeneration = useRef(0);
+  const viewerIdentity = useRef('');
+  const resumePosition = useRef<ReadingPosition | undefined>(undefined);
   useEffect(() => {
     if (!holder.current || !pages.current) return;
+    const generation = ++viewerGeneration.current;
+    const identity = `${job.id}:${reading ? 'reading' : 'print'}`;
+    const sameView = viewerIdentity.current === identity;
+    resumePosition.current = sameView ? lastPosition.current : undefined;
+    if (!sameView) {
+      lastJump.current = 0;
+      lastPosition.current = undefined;
+    }
+    viewerIdentity.current = identity;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     let scrollTimer: ReturnType<typeof setTimeout>;
@@ -116,7 +129,6 @@ export function Preview(props: Props) {
     let adapterPdf: PDFDocumentProxy;
     setLoading(true);
     setError('');
-    lastJump.current = 0;
     restored.current = false;
     enteredRef.current = false;
     setEntered(false);
@@ -348,7 +360,7 @@ export function Preview(props: Props) {
         adapterPdf = pdf;
         linkService.setDocument(pdf);
         viewer.setDocument(pdf);
-        setAdapter({ viewer, events, find, pdf });
+        setAdapter({ viewer, events, find, pdf, generation });
       })
       .catch((e) => {
         if (!stopped) {
@@ -372,7 +384,7 @@ export function Preview(props: Props) {
     };
   }, [job.id, props.loadingMode, reading]);
   useEffect(() => {
-    if (!adapter || ready !== job.id) return;
+    if (!adapter || adapter.generation !== viewerGeneration.current || ready !== job.id) return;
     const { viewer } = adapter;
     if (!visible) {
       for (let i = 0; i < viewer.pagesCount; i++) viewer.getPageView(i).reset();
@@ -384,13 +396,14 @@ export function Preview(props: Props) {
       const stored = live.current.initial;
       const physical = props.job.result?.cells[live.current.cell];
       const p =
-        reading && stored && physical
+        resumePosition.current ??
+        (reading && stored && physical
           ? {
               page: live.current.cell + 1,
               left: stored.left - physical.x,
               top: pageHeight - (792 - stored.top - physical.y),
             }
-          : stored;
+          : stored);
       const c = job.result!.cells[live.current.cell];
       if (p)
         viewer.scrollPageIntoView({
@@ -426,7 +439,14 @@ export function Preview(props: Props) {
     return () => resize.disconnect();
   }, [adapter, visible, props.zoom, props.zoomMode, props.loadingMode, ready]);
   useEffect(() => {
-    if (!adapter || ready !== job.id || !visible || jump?.id !== job.id || lastJump.current === jump.serial)
+    if (
+      !adapter ||
+      adapter.generation !== viewerGeneration.current ||
+      ready !== job.id ||
+      !visible ||
+      jump?.id !== job.id ||
+      lastJump.current === jump.serial
+    )
       return;
     lastJump.current = jump.serial;
     adapter.viewer.scrollPageIntoView({

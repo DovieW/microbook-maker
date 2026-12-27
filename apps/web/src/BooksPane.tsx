@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowUpDown, Plus, MoreHorizontal, BookOpen } from 'lucide-react';
+import { ArrowUpDown, Plus, MoreHorizontal, BookOpen, Download } from 'lucide-react';
 import { modeLabels, type LibraryRender } from '@microbook/core';
 import { Dropdown, IconButton } from './ui';
 import type { Workspace } from './LayoutControls';
@@ -23,16 +23,6 @@ export function BooksPane({ w }: { w: Workspace }) {
     `${modeLabels[r.settings.mode]} · ${r.settings.fontSizePx} px · ${r.createdAt?.slice(0, 10) || 'Earlier version'}`;
   return (
     <div className="books-pane">
-      {w.preview && (
-        <button
-          className="keep-current"
-          disabled={w.dirty || !!w.preview.saved || w.busy || w.active}
-          title="Preserve this PDF and its settings as a named version"
-          onClick={() => void w.updateVersion(w.preview!.id, { saved: true })}
-        >
-          {w.preview.saved ? 'Version kept' : 'Keep version'}
-        </button>
-      )}
       {w.library.length > 0 && (
         <div className="books-actions">
           <input
@@ -109,6 +99,15 @@ export function BooksPane({ w }: { w: Workspace }) {
                   <small>{book.metadata.author || book.format.toUpperCase()}</small>
                 </span>
               </button>
+              <IconButton
+                label={`Download ${book.metadata.title}`}
+                className="history-download"
+                data-tooltip={latest ? 'Download PDF' : 'No completed PDF yet'}
+                disabled={!latest}
+                onClick={() => latest && void w.downloadVersion(latest.id)}
+              >
+                <Download size={16} />
+              </IconButton>
               <details className="overflow-menu">
                 <summary aria-label={`Book actions for ${book.metadata.title}`}>
                   <MoreHorizontal size={16} />
@@ -134,7 +133,8 @@ export function BooksPane({ w }: { w: Workspace }) {
                 return (
                   r && (
                     <button key={mode} onClick={() => void w.openDocument(book.id, undefined, mode, true)}>
-                      {book.format === 'pdf' ? 'PDF pages' : modeLabels[mode]} · {r.result?.sheets} {r.result?.sheets === 1 ? 'sheet' : 'sheets'}
+                      {book.format === 'pdf' ? 'PDF pages' : modeLabels[mode]} · {r.result?.sheets}{' '}
+                      {r.result?.sheets === 1 ? 'sheet' : 'sheets'}
                     </button>
                   )
                 );
@@ -150,6 +150,15 @@ export function BooksPane({ w }: { w: Workspace }) {
                       <button onClick={() => void w.openDocument(book.id, r.id, undefined, true)}>
                         {label(r)}
                       </button>
+                      <IconButton
+                        label={`Download version ${label(r)}`}
+                        className="history-download"
+                        data-tooltip="Download this version"
+                        disabled={r.status !== 'completed'}
+                        onClick={() => void w.downloadVersion(r.id)}
+                      >
+                        <Download size={14} />
+                      </IconButton>
                       <details>
                         <summary aria-label={`Version actions for ${label(r)}`}>
                           <MoreHorizontal size={14} />

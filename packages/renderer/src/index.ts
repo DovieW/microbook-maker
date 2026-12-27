@@ -97,6 +97,8 @@ export async function fingerprint(): Promise<Record<string, string>> {
       'packages/renderer/src/index.ts',
       'packages/core/src/booklet.ts',
       'packages/core/src/pdf.ts',
+      'packages/core/src/pdf-layout.ts',
+      'packages/core/src/pdf-annotations.ts',
       'package-lock.json',
     ].map((p) => fs.readFile(path.join(root, p))),
   );

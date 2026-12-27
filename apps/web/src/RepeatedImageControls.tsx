@@ -1,3 +1,4 @@
+import { NumberInput } from './NumberInput';
 import {
   settingsSchema,
   imageOutputModes,
@@ -88,18 +89,16 @@ export function RepeatedImageControls({ w, group }: { w: Workspace; group: Block
           return (
             <label className="field" key={key}>
               <span>{key === 'widthEm' ? 'Max width (em)' : 'Gap (em)'}</span>
-              <input
-                type="number"
+              <NumberInput
                 aria-label={'Repeated images ' + (key === 'widthEm' ? 'width' : 'gap')}
                 placeholder="Mixed"
-                value={value}
+                value={value === '' ? '' : Number(value)}
                 min={key === 'widthEm' ? 1 : 0}
                 max={key === 'widthEm' ? 12 : 2}
                 step={key === 'widthEm' ? 0.5 : 0.05}
-                onChange={(e) => {
-                  if (e.target.value !== '')
-                    treatment((t) => (t.kind === 'flourish' ? { ...t, [key]: Number(e.target.value) } : t));
-                }}
+                onValueChange={(value) =>
+                  treatment((t) => (t.kind === 'flourish' ? { ...t, [key]: value } : t))
+                }
               />
             </label>
           );

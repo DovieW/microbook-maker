@@ -1,4 +1,5 @@
 export { bookletGeometry, imposeBooklet, type BookletPlacement } from './booklet.ts';
+export { pdfSheetLayout } from './pdf-layout.ts';
 import { z } from 'zod';
 import { imageOutputSchema } from './image-output.ts';
 export {
@@ -53,6 +54,7 @@ export const settingsSchema = z
     pdf: z
       .object({
         cellsPerPage: z.union([z.literal(1), z.literal(2), z.literal(4)]).default(1),
+        twoCellShape: z.enum(['wide', 'tall']).default('wide'),
         rotation: z.enum(['original', 'auto', '90', '180', '270']).default('original'),
         pageRotations: z
           .record(z.string(), z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]))
@@ -62,6 +64,7 @@ export const settingsSchema = z
       })
       .default(() => ({
         cellsPerPage: 1 as const,
+        twoCellShape: 'wide' as const,
         rotation: 'original' as const,
         pageRotations: {},
         paddingMm: 1,

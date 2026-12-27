@@ -1,3 +1,4 @@
+import { NumberInput } from './NumberInput';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   repeatedImageGroups,
@@ -189,14 +190,13 @@ export function ImagesPane({
             </p>
             <label className="field">
               <span>Image scale</span>
-              <input
+              <NumberInput
                 aria-label="Image scale"
-                type="number"
                 min=".2"
                 max="1"
                 step=".1"
                 value={draft.imageScale}
-                onChange={(e) => w.edit({ imageScale: Number(e.target.value) })}
+                onValueChange={(value) => w.edit({ imageScale: value })}
               />
             </label>
           </fieldset>

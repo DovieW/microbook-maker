@@ -13,8 +13,12 @@ test('kept versions are named, opened inline, immutable and separate from workin
   const bytes = await (await request.get(`/api/renders/${first.id}/pdf`)).body();
   let downloads = 0;
   page.on('download', () => downloads++);
-  await tab(page, 'History');
-  await page.getByRole('button', { name: 'Keep version', exact: true }).click();
+  const keep = page
+    .locator('.sidebar-action .apply-actions')
+    .getByRole('button', { name: 'Keep version', exact: true });
+  await expect(keep).toBeVisible();
+  await expect(keep).toBeEnabled();
+  await keep.click();
   await expect
     .poll(async () => (await (await request.get(`/api/renders/${first.id}`)).json()).saved)
     .toBe(true);
@@ -24,11 +28,17 @@ test('kept versions are named, opened inline, immutable and separate from workin
   expect((await request.patch(`/api/renders/${first.id}`, { data: { label: '  ' } })).status()).toBe(422);
   expect((await request.patch(`/api/renders/${first.id}`, { data: { saved: 'yes' } })).status()).toBe(422);
   expect(downloads).toBe(0);
+  await expect(
+    page.locator('.sidebar-action').getByRole('button', { name: 'Version kept', exact: true }),
+  ).toBeDisabled();
   await tab(page, 'Layout');
   await page.getByLabel('Text size in CSS pixels').fill('8');
   await applied(page);
   const current = await ready(page, request);
   await page.getByLabel('Text size in CSS pixels').fill('9');
+  await expect(
+    page.locator('.sidebar-action').getByRole('button', { name: 'Keep version', exact: true }),
+  ).toBeDisabled();
   await tab(page, 'Books');
   await page.getByLabel('Find book').fill('classic.txt');
   const row = page.locator('.book-row.current');

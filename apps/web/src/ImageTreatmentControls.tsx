@@ -1,3 +1,4 @@
+import { NumberInput } from './NumberInput';
 import {
   automaticImageHeadings,
   headingLabel,
@@ -66,14 +67,13 @@ export function ImageTreatmentControls({
           <label className="field">
             <span>Max width</span>
             <span className="unit-input">
-              <input
+              <NumberInput
                 aria-label="Flourish width"
-                type="number"
                 min="1"
                 max="12"
                 step="0.5"
                 value={flourish.widthEm}
-                onChange={(e) => set({ ...flourish, widthEm: Number(e.target.value) })}
+                onValueChange={(value) => set({ ...flourish, widthEm: value })}
               />
               <span>em</span>
             </span>
@@ -81,14 +81,13 @@ export function ImageTreatmentControls({
           <label className="field">
             <span>Gap</span>
             <span className="unit-input">
-              <input
+              <NumberInput
                 aria-label="Flourish gap"
-                type="number"
                 min="0"
                 max="2"
                 step="0.05"
                 value={flourish.gapEm}
-                onChange={(e) => set({ ...flourish, gapEm: Number(e.target.value) })}
+                onValueChange={(value) => set({ ...flourish, gapEm: value })}
               />
               <span>em</span>
             </span>

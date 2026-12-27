@@ -1,3 +1,4 @@
+import { NumberInput } from './NumberInput';
 import { richFeaturesSchema, type RichFeatures as Features } from '@microbook/core';
 import { Dropdown } from './ui';
 import type { Workspace } from './LayoutControls';
@@ -31,14 +32,13 @@ export function RichFeatures({
     <label className="field">
       <span>{label}</span>
       <span className="unit-input">
-        <input
-          type="number"
+        <NumberInput
           aria-label={label}
           min={0}
           max={max}
           step={0.05}
           value={s[key]}
-          onChange={(e) => edit({ [key]: Number(e.target.value) })}
+          onValueChange={(value) => edit({ [key]: value })}
         />
         <span>em</span>
       </span>

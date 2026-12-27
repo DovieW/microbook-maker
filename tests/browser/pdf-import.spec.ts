@@ -35,7 +35,7 @@ test('PDF pages retain their layout with disabled text modes, staging, ordering 
   await expect(page.locator('.mode-control')).toHaveAttribute('title', /PDF pages keep/);
   await expect(page.getByLabel('Print font', { exact: true })).toHaveCount(0);
   await page.getByRole('combobox', { name: 'Size per PDF page', exact: true }).click();
-  await page.getByRole('option', { name: '2 cells', exact: true }).click();
+  await page.getByRole('option', { name: '2 cells (2 × 1, wide)', exact: true }).click();
   await tab(page, 'Pages');
   const input = page.getByLabel('Position of Page 19', { exact: true });
   await input.fill('1');
@@ -81,4 +81,75 @@ test('PDF pages retain their layout with disabled text modes, staging, ordering 
   await tab(page, 'Layout');
   await expect(page.getByRole('button', { name: 'Basic', exact: true })).toBeDisabled();
   await expect(page.getByRole('combobox', { name: 'Print format', exact: true })).toHaveText('Bound booklet');
+});
+
+test('PDF size shapes explain sheet density, stage quadrant layouts and survive settings import', async ({
+  page,
+  request,
+}) => {
+  await page.goto('/');
+  await page.getByLabel('Import book', { exact: true }).setInputFiles({
+    name: 'shapes.pdf',
+    mimeType: 'application/pdf',
+    buffer: await sample(),
+  });
+  const first = await ready(page, request);
+  const size = page.getByRole('combobox', { name: 'Size per PDF page', exact: true });
+  const summary = page.getByLabel('PDF page size summary');
+  await expect(summary).toContainText('16 PDF pages per printed side');
+  await size.click();
+  await page.getByRole('option', { name: '2 cells (2 × 1, wide)', exact: true }).click();
+  await expect(summary).toContainText('8 PDF pages per printed side');
+  await expect(summary).toContainText('108.0 × 69.9 mm');
+  await page.getByRole('combobox', { name: 'Reading order', exact: true }).click();
+  await page.getByRole('option', { name: 'By quadrant', exact: true }).click();
+  await expect(page.locator('[data-render-id]:visible').first()).toHaveAttribute('data-render-id', first.id);
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  const wide = await ready(page, request);
+  expect(wide.result.cells.slice(0, 4).map((cell: any) => [cell.x, cell.y])).toEqual([
+    [0, 0],
+    [0, 198],
+    [306, 0],
+    [306, 198],
+  ]);
+
+  await size.click();
+  await page.getByRole('option', { name: '2 cells (1 × 2, tall)', exact: true }).click();
+  await expect(summary).toContainText('54.0 × 139.7 mm');
+  await expect(page.locator('[data-render-id]:visible').first()).toHaveAttribute('data-render-id', wide.id);
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  const tall = await ready(page, request);
+  expect(tall.settings.pdf).toMatchObject({ cellsPerPage: 2, twoCellShape: 'tall' });
+  expect(tall.result.cells[0]).toMatchObject({ width: 153, height: 396 });
+
+  await page.getByText('Advanced', { exact: true }).click();
+  const exportedEvent = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export settings', exact: true }).click();
+  const exported = await exportedEvent;
+  const fs = await import('node:fs/promises');
+  const saved = JSON.parse(await fs.readFile((await exported.path())!, 'utf8'));
+  expect(saved.pdf).toMatchObject({ cellsPerPage: 2, twoCellShape: 'tall' });
+  await page.getByLabel('Import settings JSON').setInputFiles({
+    name: 'tall-settings.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(saved)),
+  });
+  await ready(page, request);
+  await page.reload();
+  await ready(page, request);
+  await expect(size).toHaveText('1 × 2 cells');
+
+  await page.getByRole('combobox', { name: 'Print format', exact: true }).click();
+  await page.getByRole('option', { name: 'Bound booklet', exact: true }).click();
+  await expect(size).toHaveCount(0);
+  await page.getByRole('combobox', { name: 'Booklet page width', exact: true }).click();
+  await page.getByRole('option', { name: '2 cells', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Booklet page height', exact: true }).click();
+  await page.getByRole('option', { name: '2 cells', exact: true }).click();
+  await expect(summary).toContainText('4 PDF pages per printed side');
+  await page.getByRole('combobox', { name: 'Print format', exact: true }).click();
+  await page.getByRole('option', { name: 'Folded sheet', exact: true }).click();
+  await expect(size).toHaveText('1 × 2 cells');
+  await expect(summary).toContainText('8 PDF pages per printed side');
+  await page.screenshot({ path: '.artifacts/pdf-shapes-ui.png' });
 });

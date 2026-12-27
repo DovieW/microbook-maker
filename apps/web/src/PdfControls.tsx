@@ -1,26 +1,63 @@
+import { NumberInput } from './NumberInput';
 import { Dropdown } from './ui';
+import { bookletGeometry, pdfSheetLayout } from '@microbook/core';
+import { ChevronDown } from 'lucide-react';
 import type { Workspace } from './LayoutControls';
+const mm = (points: number) => (Math.round((points * 254) / 72) / 10).toFixed(1);
 export function PdfControls({ w }: { w: Workspace }) {
   const s = w.kept?.settings || w.draft;
   const pdf = s.pdf;
+  const booklet = s.printFormat === 'booklet';
+  const foldedLayout = pdfSheetLayout(s);
+  const layout = booklet ? bookletGeometry(s) : foldedLayout;
+  const pagesPerSide = booklet ? layout.columns * layout.rows * 2 : layout.columns * layout.rows;
+  const sizeValue = pdf.cellsPerPage === 2 ? `2-${pdf.twoCellShape || 'wide'}` : String(pdf.cellsPerPage);
   return (
     <div className="pdf-controls">
       <p className="image-output-help">PDF pages keep their original text, fonts, and layout.</p>
-      {s.printFormat !== 'booklet' && (
+      {!booklet && (
         <label className="field">
           <span>Size per PDF page</span>
           <Dropdown
             label="Size per PDF page"
-            value={String(pdf.cellsPerPage)}
+            value={sizeValue}
+            trigger={
+              <>
+                <span>
+                  {foldedLayout.widthCells} × {foldedLayout.heightCells} cells
+                </span>
+                <ChevronDown size={14} />
+              </>
+            }
             options={[
-              ['1', '1 cell'],
-              ['2', '2 cells'],
-              ['4', '4 cells'],
+              ['1', '1 cell (1 × 1)'],
+              ['2-wide', '2 cells (2 × 1, wide)'],
+              ['2-tall', '2 cells (1 × 2, tall)'],
+              ['4', '4 cells (2 × 2)'],
             ]}
-            onChange={(value) => w.edit({ pdf: { ...pdf, cellsPerPage: Number(value) as 1 | 2 | 4 } })}
+            onChange={(value) =>
+              w.edit({
+                pdf: {
+                  ...pdf,
+                  cellsPerPage: Number(value.split('-')[0]) as 1 | 2 | 4,
+                  twoCellShape:
+                    value === '2-tall' ? 'tall' : value === '2-wide' ? 'wide' : pdf.twoCellShape || 'wide',
+                },
+              })
+            }
           />
         </label>
       )}
+      <p className="image-output-help" aria-label="PDF page size summary">
+        Up to {pagesPerSide} PDF pages per printed side.
+        {!booklet && (
+          <>
+            {' '}
+            Each page: {mm(layout.width)} × {mm(layout.height)} mm.
+          </>
+        )}
+        {!booklet && pdf.cellsPerPage === 2 && <> Use 4 cells to increase both width and height.</>}
+      </p>
       <label className="field">
         <span>Page rotation</span>
         <Dropdown
@@ -39,14 +76,13 @@ export function PdfControls({ w }: { w: Workspace }) {
       <label className="field">
         <span>Page padding</span>
         <span className="unit-input">
-          <input
+          <NumberInput
             aria-label="PDF page padding"
-            type="number"
             min="0"
             max="12"
             step="0.5"
             value={pdf.paddingMm}
-            onChange={(e) => w.edit({ pdf: { ...pdf, paddingMm: Number(e.target.value) } })}
+            onValueChange={(value) => w.edit({ pdf: { ...pdf, paddingMm: value } })}
           />
           <span>mm</span>
         </span>
@@ -61,7 +97,11 @@ export function PdfControls({ w }: { w: Workspace }) {
           />
         </label>
       )}
-      {s.printFormat === 'booklet' && <small>One source PDF page per booklet page.</small>}
+      {booklet && (
+        <small>
+          One PDF page per booklet page. Increase both width and height to enlarge portrait pages.
+        </small>
+      )}
     </div>
   );
 }

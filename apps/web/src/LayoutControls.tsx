@@ -1,3 +1,4 @@
+import { NumberInput } from './NumberInput';
 import { PdfControls } from './PdfControls';
 import { version } from '../../../package.json';
 import { useRef } from 'react';
@@ -27,14 +28,13 @@ export function LayoutControls({ w }: { w: Workspace }) {
     <label className="field" key={key}>
       <span>{key === 'fontSizePx' ? 'Text size' : label}</span>
       <span className="unit-input">
-        <input
+        <NumberInput
           aria-label={label}
-          type="number"
           min={min}
           max={max}
           step={step}
           value={s[key] as number}
-          onChange={(e) => w.edit({ [key]: Number(e.target.value) })}
+          onValueChange={(value) => w.edit({ [key]: value })}
         />
         <span>{unit}</span>
       </span>
@@ -137,23 +137,20 @@ export function LayoutControls({ w }: { w: Workspace }) {
               </div>
             </div>
             <small>
-              Each page: {(53.975 * s.booklet.pageWidth).toFixed(1)} ×{' '}
-              {(69.85 * s.booklet.pageHeight).toFixed(1)} mm · {s.booklet.piecesPerSignature * 4} pages per
-              signature
+              Each page: {(Math.round(539.75 * s.booklet.pageWidth) / 10).toFixed(1)} ×{' '}
+              {(Math.round(698.5 * s.booklet.pageHeight) / 10).toFixed(1)} mm ·{' '}
+              {s.booklet.piecesPerSignature * 4} pages per signature
             </small>
             <label className="field">
               <span>Binding margin</span>
               <span className="unit-input">
-                <input
+                <NumberInput
                   aria-label="Binding margin"
-                  type="number"
                   min="0"
                   max="6"
                   step="0.5"
                   value={s.booklet.bindingMarginMm}
-                  onChange={(e) =>
-                    w.edit({ booklet: { ...s.booklet, bindingMarginMm: Number(e.target.value) } })
-                  }
+                  onValueChange={(value) => w.edit({ booklet: { ...s.booklet, bindingMarginMm: value } })}
                 />
                 <span>mm</span>
               </span>

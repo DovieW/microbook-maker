@@ -19,7 +19,7 @@ import {
 } from '@microbook/core';
 import { usePreferences, type ReadingPosition, type SidebarTab } from './store';
 import { useOutput, type OutputAction } from './useOutput';
-import { api, post, type DocumentDetail } from './api';
+import { api, post, downloadPdf, type DocumentDetail } from './api';
 import { imageLocations } from './imageLocations';
 
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -485,7 +485,6 @@ export function useWorkspace() {
     clearTimeout(successTimer.current);
     setApplySuccessSerial(0);
     output.cancel();
-    setKept(undefined);
     exportNext.current = undefined;
     const sequence = ++generation.current;
     currentJob.current = undefined;
@@ -501,6 +500,7 @@ export function useWorkspace() {
         body: data,
       });
       if (generation.current !== sequence) return;
+      setKept(undefined);
       setDoc(document);
       setPreviews({});
       const state = usePreferences.getState();
@@ -833,6 +833,14 @@ export function useWorkspace() {
       setError(message(e));
     }
   };
+  const downloadVersion = async (id: string) => {
+    try {
+      const render = await api<RenderJob>(`/api/renders/${id}`);
+      await downloadPdf(render);
+    } catch (error) {
+      setError(message(error));
+    }
+  };
   const setTab = (tab: SidebarTab) => {
     prefs.patch({ sidebarTab: tab, sidebarOpen: true });
   };
@@ -903,6 +911,7 @@ export function useWorkspace() {
     returnCurrent,
     useKeptSettings,
     updateVersion,
+    downloadVersion,
     output,
     difference,
   };

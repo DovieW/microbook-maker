@@ -1,5 +1,7 @@
 import { PDFDocument, StandardFonts, degrees, rgb, type PDFPage, type PDFEmbeddedPage } from 'pdf-lib';
 import { bookletGeometry, imposeBooklet } from './booklet';
+import { pdfSheetLayout } from './pdf-layout';
+import { flattenPrintableAnnotations } from './pdf-annotations';
 import type { BookDocument, RenderSettings, RenderResult, CellMap } from './index';
 
 async function loadPdf(input: Uint8Array) {
@@ -79,15 +81,16 @@ export async function renderPdfPages(
   if (!selected.length) throw Error('Select at least one PDF page.');
   const booklet = settings.printFormat === 'booklet';
   const geometry = bookletGeometry(settings);
-  const span = settings.pdf.cellsPerPage;
-  const width = booklet ? geometry.width : 153 * (span === 1 ? 1 : 2);
-  const height = booklet ? geometry.height : 198 * (span === 4 ? 2 : 1);
+  const sheetLayout = pdfSheetLayout(settings);
+  const width = booklet ? geometry.width : sheetLayout.width;
+  const height = booklet ? geometry.height : sheetLayout.height;
   const logical = await PDFDocument.create();
   logical.setTitle(doc.metadata.title);
   logical.setAuthor(doc.metadata.author);
   logical.setCreator('MicroBook Maker');
   const font = await logical.embedFont(StandardFonts.Helvetica);
   const readingCells: CellMap[] = [];
+  let missingAnnotations = 0;
   const padding = (settings.pdf.paddingMm * 72) / 25.4;
   const footer = booklet || settings.pdf.pageNumbers ? 10 : 0;
   const imposition = booklet ? imposeBooklet(selected.length, settings) : undefined;
@@ -98,6 +101,7 @@ export async function renderPdfPages(
     if (!number || number > source.getPageCount())
       throw Error('PDF page information is missing. Import the PDF again.');
     const page = source.getPage(number - 1);
+    missingAnnotations += flattenPrintableAnnotations(page);
     const crop = page.getCropBox();
     // A completely blank PDF page is still an intentional page.
     if (!page.node.Contents()) page.drawText('');
@@ -227,18 +231,12 @@ export async function renderPdfPages(
       }
     }
   } else {
-    const columns = 612 / width,
-      rows = 792 / height,
-      capacity = columns * rows;
+    const { columns, capacity, slots } = sheetLayout;
     for (let i = 0; i < Math.ceil(selected.length / capacity); i++) printed.addPage([612, 792]);
     for (const [index, embedded] of embeddedPages.entries()) {
       checkCancelled();
       const position = index % capacity;
-      // Quadrant order visits each 2 x 2 block before moving to the next.
-      const slot =
-        span === 1 && settings.readingOrder === 'quadrants'
-          ? [0, 1, 4, 5, 2, 3, 6, 7, 8, 9, 12, 13, 10, 11, 14, 15][position]
-          : position;
+      const slot = slots[position];
       const x = (slot % columns) * width,
         y = Math.floor(slot / columns) * height;
       const target = printed.getPage(Math.floor(index / capacity));
@@ -301,7 +299,14 @@ export async function renderPdfPages(
       complete: cells.filter((cell) => !cell.blank).length === selected.length,
       overflows: 0,
     },
-    diagnostics: [],
+    diagnostics: missingAnnotations
+      ? [
+          {
+            code: 'pdf-annotation-appearance',
+            message: `${missingAnnotations} printable PDF annotation(s) had no usable appearance. Flatten those annotations in a PDF editor to include them.`,
+          },
+        ]
+      : [],
     ...(imposition
       ? {
           booklet: {
