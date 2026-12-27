@@ -60,7 +60,7 @@ npm run mb -- check --suite full
 
 For native development, run `npm ci --ignore-scripts`, `npm run build`, and `npm run dev`. Chrome or Chromium must be installed; set `PUPPETEER_EXECUTABLE_PATH` if it isn’t found automatically.
 
-[Architecture](docs/ARCHITECTURE.md) · [Rich EPUB support](docs/RICH_EPUB_FEATURES.md) · [Image output](docs/IMAGE_OUTPUT.md) · [Release notes](RELEASE_NOTES.md)
+[Project plan](docs/PROJECT_PLAN.md) · [Architecture](docs/ARCHITECTURE.md) · [Rich EPUB support](docs/RICH_EPUB_FEATURES.md) · [Image output](docs/IMAGE_OUTPUT.md) · [Release notes](RELEASE_NOTES.md)
 
 ## License
 
