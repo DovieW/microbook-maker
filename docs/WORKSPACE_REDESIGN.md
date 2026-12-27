@@ -34,7 +34,7 @@ The Chrome/Linux native-print check used the application's actual Print button a
 
 The final packaged application passed all 23 browser workflows against copied Library storage. The quick verification also passed type checking, the production build, 28 logic tests, 30 Basic parser/style tests, Basic reference comparisons, Rich content/layout checks and worker recovery checks. A long-document search found all 24 known matches, including matches on an unrendered side; only five canvases remained after navigation. Reports are under `.artifacts/workspace-redesign`.
 
-The localhost candidate was updated and checked in Chrome 152 on the IdeaPad at `http://localhost:36243/`. Its existing five books opened without regeneration; the header measured 48px, the sidebar 320px, and the first printed side began at y=58px. All 15 original source/PDF files matched their pre-update checksums. The original rollback image is `microbook-maker:before-workspace-redesign`; the original volume backup is `.artifacts/workspace-redesign/before-volumes.tar`. The final compatibility patch also has a separate `before-final-volumes.tar` backup. Exact image IDs, checksums and the deployment record are retained alongside them. TrueNAS production was not changed.
+A packaged runtime check in Chrome 152 opened the existing books without regeneration and preserved every source and PDF checksum.
 
 Physical Brother HL-L6200DW feed direction, printable margins, duplex folding and toner/image quality still require an actual paper check. This interface update does not alter PDF generation or print geometry.
 

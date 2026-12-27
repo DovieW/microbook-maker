@@ -16,7 +16,7 @@ Validation: 39 unit tests, 30 frozen Basic tests, the quick render/recovery/boun
 
 Candidate updated with a rollback image (`microbook-maker:before-rich-features`) and volume backup at `.artifacts/rich-features/before-volumes.tar`. Deployment and verification reports are under `.artifacts/rich-features/`. TrueNAS production is unchanged.
 
-The phone route is **http://100.79.27.109:36243/**. The IdeaPad is offline, so its **http://localhost:36243/** forwarding route could not be verified from that device. Physical Brother HL-L6200DW print quality remains unverified; no physical print job was sent.
+Physical print quality remained unverified.
 
 ---
 

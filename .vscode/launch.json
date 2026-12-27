@@ -8,8 +8,7 @@
       "port": 9229,
       "restart": true,
       "address": "localhost",
-      "localRoot": "/home/dovie/repos/microbook-maker/be",
-      "remoteRoot": "/home/dovie/repos/microbook-maker/be"
+      "localRoot": "${workspaceFolder}"
     }
   ]
 }

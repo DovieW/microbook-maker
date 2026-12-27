@@ -14,4 +14,4 @@ Verified September 6, 2026: type checking, 28 logic tests, 30 Basic tests and th
 
 A copied edition of the reported book detects all 78 heading-artwork occurrences, including source block `b2412` (Chapter 48). Its new output retains 14 printed sides, and Chapter 48 no longer appears in image regions. The corrected heading controls and image list were visually inspected. Private reports remain under ignored `.artifacts/heading-artwork`.
 
-The localhost candidate was updated and its bundle, health and five Library documents verified from the IdeaPad at `http://localhost:36243/`. All 17 source/PDF files in the immediate backup remained byte-identical. Rollback image: `microbook-maker:before-heading-artwork`; backup: `.artifacts/heading-artwork/before-volumes.tar`; deployment evidence: `.artifacts/heading-artwork/deployment.json`. TrueNAS production was not changed.
+An isolated upgrade check verified the frontend, renderer health, and library access. Existing source and PDF files matched their checksums.

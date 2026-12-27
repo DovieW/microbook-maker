@@ -42,7 +42,7 @@ The complete `npm run mb -- check --suite full --out .artifacts/justification-mo
 
 Before this candidate update, its image was retained as `microbook-maker:before-justification-cache` and its volumes were backed up to `.artifacts/before-justification-cache-volumes.tar`.
 
-The first mode-cache candidate image was `sha256:c9a44cbd6a8c6f1df59015e006f16e6ca76943409bcb7036190e361c1e3c8ff3`. Its renderer/font fingerprints matched the full-suite environment. Both mode-cache browser tests also passed against the packaged runtime with isolated storage. After replacement, the candidate retained all five Library documents and all six existing PDF byte fingerprints. The IdeaPad's actual `localhost:36243` route returned the new interface, assets, and healthy Library API. Opening an existing preview caused no render request; Apply was enabled for its older renderer version. TrueNAS production remained unchanged.
+Both mode-cache browser tests passed against the packaged runtime with isolated storage. Opening an existing preview issued zero render requests. Older renderer versions offered an update.
 
 ## Continuing lines at cell bottoms
 
@@ -50,7 +50,7 @@ The initial alignment fix retained `text-align-last: left`, which left the botto
 
 The full `.artifacts/cell-continuations-final` check passes, including all 57 named tests, original PDF/layout comparisons, TXT and Markdown continuation regressions, and all three public books. Word rectangles verify bottom-line alignment within 0.6 CSS px and unchanged vertical positions; heading positions and emphasis are also checked. In the inspected PDF close-up, the bottom-line gap shrank from 14.546875 CSS px to zero. Reports and before/after close-ups are under `.artifacts/continuation-closeups`.
 
-The current candidate image is `sha256:234c722c99018b789f75ff09ac7c2301dde96c318a044a08d3768b59b81bf1db`. Its renderer and font fingerprints match the test environment. The IdeaPad's `localhost:36243` route is verified healthy, and all five documents and six previous PDF byte fingerprints remain intact. Older previews need a reload and one Apply to pick up the rendering correction. Rollback uses `microbook-maker:before-cell-continuations` and `.artifacts/before-cell-continuations-volumes.tar`; TrueNAS production is unchanged.
+The packaged candidate matched the test environment’s renderer and font fingerprints. Existing sources and PDFs retained their checksums. Regenerate older previews to pick up the correction.
 
 ## Book opening and zoom refinements
 
@@ -66,7 +66,7 @@ The complete `.artifacts/book-refinements/full` suite passed: 19 Vitest cases, 3
 
 A supplied EPUB was checked locally: 14 printed sides / 7 sheets / 223 occupied cells, no empty cells or overflow, and complete text coverage. At the exact previous Book settings and metadata, it previously used 16 sides / 8 sheets. Classic's extracted text from that EPUB remains identical. One measured runtime render took 4.17 seconds; this is a single observation, not a repeated performance benchmark. Private inputs and reports remain outside tracked fixtures.
 
-The candidate is now `sha256:0d7b25865c38e9d010033c7af826c8d300cce6607a9b575ab3d90f8d93b8f11c`, with the verified renderer/font fingerprint. Its existing five Library documents and all 14 recorded PDF/source files remain intact. The actual IdeaPad URL `localhost:36243` serves the matching interface/assets and Library. Rollback uses `microbook-maker:before-book-refinements` and `.artifacts/before-book-refinements-volumes.tar`. TrueNAS is unchanged; physical printer/folding validation remains the previously documented gap.
+The upgrade check preserved the existing sources and PDFs. Physical printer and folding validation remained open.
 
 ## More expressive Book headings
 
@@ -92,4 +92,4 @@ The supplied example identifies 3 parts and 71 chapters, with 6 generic headings
 
 Verification: `.artifacts/basic-rich/final` passes type checking, build, 20 logic/storage tests, 30 original Basic tests, 13 browser workflows, Classic reference/justification/folding comparisons, and all three pinned novels in both modes. Independent PDF inspection checks each printed marker in its physical rectangle and removes only those verified drawing ranges before comparing every source character. Logical RTL text remains intact. Default and custom heading geometry, rules, image proportions, and disabled markers are exercised in the quick suite. The packaged runtime additionally passes the mode-cache and heading-preference workflows against copied storage. Existing source/PDF hashes and Basic's imported text remain unchanged. Private books and reports remain outside tracked fixtures. Physical printer/folding validation remains the previously documented gap.
 
-Candidate image: `sha256:75e097e22c7179ebbaa4e2941d41eb2e9537cc9944b0ffbc5ca9f86ff3f9cbd5`. The IdeaPad’s `localhost:36243` route serves the verified Basic/Rich interface and heading controls with matching renderer/font fingerprints. All five Library documents and 14 pre-update source/PDF hashes survived the update. Rollback uses `microbook-maker:before-basic-rich` and `.artifacts/before-basic-rich-volumes.tar`. Reload and Apply refresh an older preview once; subsequent mode switches reuse the completed artifacts.
+The packaged runtime preserved source and PDF checksums. Switching modes after refreshing an older preview reused the completed renders.
