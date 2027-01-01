@@ -2,12 +2,15 @@
   "name": "@microbook/renderer",
   "private": true,
   "type": "module",
-  "version": "2.5.3",
+  "version": "3.0.0",
   "exports": {
     ".": "./src/index.ts"
   },
   "dependencies": {
     "@chenglou/pretext": "0.0.8",
+    "@fontsource/ibm-plex-sans-condensed": "^6.0.2",
+    "@fontsource/literata": "^6.0.4",
+    "@fontsource/noto-emoji": "^6.0.0",
     "@microbook/core": "*",
     "markdown-it": "^14.3.1",
     "pdfjs-dist": "6.3.289",

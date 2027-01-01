@@ -172,7 +172,14 @@ export default function App() {
           </span>
         )}
         <div className="header-actions">
-          <PrintTips booklet={!!w.preview?.result?.booklet} />
+          <PrintTips
+            booklet={!!w.preview?.result?.booklet}
+            cells={
+              w.preview?.result?.composition
+                ? w.preview.settings.studio.columns * w.preview.settings.studio.rows
+                : 16
+            }
+          />
           <button
             ref={foldingButton}
             className="icon-button"

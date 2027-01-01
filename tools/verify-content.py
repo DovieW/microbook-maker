@@ -41,11 +41,11 @@ def opening_headers(text, title, byline, stats):
             re.escape(fields[-1]) + r'·Printed(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\d{1,2},\d{4}',
             candidate[-1],
         )
-        if not stats_match:
+        if stats and not stats_match:
             continue
         if all(actual == expected or (
                 actual.endswith('…') and len(actual) > 1 and expected.startswith(actual[:-1]))
-                for actual, expected in zip(candidate[:-1], fields[:-1])):
+                for actual, expected in zip(candidate[:-1] if stats else candidate, fields[:-1] if stats else fields)):
             matches.add(''.join(candidate))
     return matches
 
@@ -110,6 +110,9 @@ def audit_pdf(pdf, document, settings, metadata, cells, rendered_word_count=None
     pages = int(re.search(r'^Pages:\s+(\d+)', info, re.M)[1])
     position_count = 0
     rich = settings.get('rich', {})
+    grid = settings.get('studio', {})
+    columns, rows = grid.get('columns', 4), grid.get('rows', 4)
+    per_side = columns * rows
     sheet_headers = rich.get('sheetHeaders', 'every')
     if settings.get('positionHeaders', False) or sheet_headers == 'every':
         # Read text in PDF drawing order, and validate generated headers in their actual
@@ -125,11 +128,15 @@ def audit_pdf(pdf, document, settings, metadata, cells, rendered_word_count=None
         marker_ranges = []
         for page_index, page in enumerate(n for n in tree.iter() if tag(n) == 'page'):
             page_cells = [c for c in cells if c['page'] == page_index]
-            sheet_cells = ([c for c in page_cells if c['index'] > 0 and c['index'] % 32 == 0 and not c.get('blank')]
+            sheet_cells = ([c for c in page_cells if c['index'] > 0 and c['index'] % (per_side * 2) == 0
+                            and not c.get('blank') and 'continuationOf' not in c]
                            if sheet_headers == 'every' else [])
+            def row_start(cell):
+                slot = cell.get('slot', cell['index'] % per_side)
+                return slot in [0, 2, 8, 10] if settings.get('readingOrder') == 'quadrants' else slot % columns == 0
             marker_cells = ([c for c in page_cells
-                             if c['index'] > 0 and c['index'] % 4 == 0 and not c.get('blank')
-                             and c not in sheet_cells] if settings.get('positionHeaders', False) else [])
+                             if c['index'] > 0 and row_start(c) and not c.get('blank')
+                             and 'continuationOf' not in c and c not in sheet_cells] if settings.get('positionHeaders', False) else [])
             generated_cells = marker_cells + sheet_cells
             generated_words = {c['index']: [] for c in generated_cells}
             for word in (n for n in page.iter() if tag(n) == 'word'):
@@ -137,10 +144,10 @@ def audit_pdf(pdf, document, settings, metadata, cells, rendered_word_count=None
                 y = (float(word.attrib['yMin']) + float(word.attrib['yMax'])) / 2
                 found = None
                 for cell in generated_cells:
-                    slot = cell.get('slot', cell['index'] % 16)
-                    row = slot // 4
+                    slot = cell.get('slot', cell['index'] % per_side)
+                    row = slot // columns
                     every_row = settings.get('foldGapEveryRow', True)
-                    top_gap = every_row and row > 0 or not every_row and row == 2
+                    top_gap = every_row and row > 0 or not every_row and row * 2 == rows
                     gap = settings.get('foldGapMm', 2.5) * 96 / 25.4 / 2 if settings.get('foldGaps') and top_gap else 0
                     border = 1 if row > 0 and settings['borderStyle'] != 'none' else 0
                     top = cell['y'] + 0.75 * (gap + border)
@@ -213,7 +220,9 @@ def audit_pdf(pdf, document, settings, metadata, cells, rendered_word_count=None
     # CSS list markers are presentation. Poppler can add bidi controls around RTL text.
     expected = normalized(expected).replace('•', '')
     actual = normalized(text).replace('•', '')
-    headers = opening_headers(raw_text, metadata['title'], byline, stats)
+    style = grid.get('header', 'full')
+    headers = opening_headers(raw_text, metadata['title'], '' if style == 'title' else byline,
+                              stats if style == 'full' else '')
     header_count = sum(actual.count(header) for header in headers)
     if sheet_headers == 'off':
         if header_count:

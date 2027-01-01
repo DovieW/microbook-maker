@@ -1,6 +1,6 @@
 {
   "name": "microbook-maker",
-  "version": "2.5.3",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -12,6 +12,7 @@
   },
   "scripts": {
     "mb": "node tools/mb.mjs",
+    "book": "node tools/book.mjs",
     "dev": "tsx apps/server/src/index.ts",
     "build": "node tools/build.mjs",
     "typecheck": "tsc --noEmit",
@@ -24,8 +25,10 @@
   "devDependencies": {
     "@noble/hashes": "^2.4.0",
     "@playwright/test": "1.63.0",
+    "@types/compression": "^1.8.1",
     "@types/express": "^5.0.0",
     "@types/markdown-it": "^14.1.2",
+    "@types/markdown-it-footnote": "^3.0.4",
     "@types/multer": "^2.0.0",
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",

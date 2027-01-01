@@ -1,7 +1,5 @@
-name: Verify and publish release
+name: Build and publish container on demand
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,10 +33,12 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=sha
+            type=raw,value=latest,enable={{is_default_branch}}
       - uses: docker/build-push-action@v6
         with:
           context: .
           target: runtime
+          build-args: MICROBOOK_REVISION=${{ github.sha }}
           platforms: linux/${{ matrix.arch }}
           load: true
           tags: microbook-maker:release-candidate
@@ -57,6 +57,7 @@ jobs:
         with:
           context: .
           target: runtime
+          build-args: MICROBOOK_REVISION=${{ github.sha }}
           platforms: linux/${{ matrix.arch }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
@@ -93,6 +94,7 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=sha
+            type=raw,value=latest,enable={{is_default_branch}}
       - name: Publish the multi-platform image
         env:
           IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
@@ -110,23 +112,3 @@ jobs:
           done
           [[ ${#tags[@]} -gt 0 && ${#sources[@]} -eq 2 ]]
           docker buildx imagetools create "${tags[@]}" "${sources[@]}"
-
-  github-release:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: publish
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - name: Publish notes and sample
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          release_flags=()
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then release_flags+=(--prerelease); fi
-          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "MicroBook $GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md "${release_flags[@]}"
-          fi
-          gh release upload "$GITHUB_REF_NAME" samples/flatland-microbook.pdf samples/flatland-settings.json --clobber

@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { importDocument, IMPORT_REVISION } from '@microbook/core/import';
 import {
   blockText,
+  imageDimensions,
   defaultSettings,
   settingsSchema,
   wordCount,
@@ -68,6 +69,18 @@ export class Storage {
           this.documents.set(id, doc);
           if (doc.format === 'epub' && (doc.importRevision || 0) < IMPORT_REVISION)
             await this.refreshImport(doc);
+          // Enrich old v5 imports in memory, retaining user edits and all block IDs.
+          for (const asset of this.documents.get(id)?.assets || []) {
+            if (asset.width && asset.height) continue;
+            const directory = this.documentDir(id),
+              filename = path.resolve(directory, asset.path);
+            if (!filename.startsWith(directory + path.sep)) continue;
+            try {
+              Object.assign(asset, imageDimensions(await fs.readFile(filename), asset.mediaType));
+            } catch {
+              // Keep the original asset so an existing PDF can still be opened.
+            }
+          }
         }
       } catch (error) {
         console.warn(`Cannot read document ${id}:`, (error as Error).message);
@@ -321,7 +334,11 @@ export class Storage {
     for (const mode of ['classic', 'book'] as const) {
       const completed = [...this.jobs.values()]
         .filter(
-          (job) => job.documentId === documentId && job.settings.mode === mode && job.status === 'completed',
+          (job) =>
+            job.documentId === documentId &&
+            !job.proofOnly &&
+            job.settings.mode === mode &&
+            job.status === 'completed',
         )
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       // Older records have no per-mode pointers. Recover them from completed jobs.

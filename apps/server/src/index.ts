@@ -1,5 +1,7 @@
 import { version } from '../../../package.json';
 import express from 'express';
+import compression from 'compression';
+import { constants as zlib } from 'node:zlib';
 import { imageTestPrint } from './image-test-print.ts';
 import { ImageOutputCache } from './image-output.ts';
 import multer from 'multer';
@@ -11,6 +13,7 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { importDocument, IMPORT_LIMITS } from '@microbook/core/import';
 import {
   settingsSchema,
+  editorJob,
   imageOutputSchema,
   effectiveSettings,
   metadataSchema,
@@ -24,9 +27,13 @@ import {
   imageDimensions,
   type RenderJob,
   type LibraryDocument,
+  type BookDocument,
+  type RenderSettings,
+  type Metadata,
   type Asset,
 } from '@microbook/core';
 import { Storage } from './storage.ts';
+import { studioRouter } from './studio-api.ts';
 
 const root = path.resolve(process.env.MICROBOOK_ROOT || process.cwd());
 const store = new Storage(path.resolve(process.env.MICROBOOK_DATA_DIR || path.join(root, 'data')));
@@ -34,7 +41,49 @@ await store.init();
 const imageCache = new ImageOutputCache(path.join(store.generated, 'image-cache'));
 const app = express();
 app.disable('x-powered-by');
-app.use(express.json({ limit: '250kb' }));
+// Text maps often outweigh the document itself. Never buffer range requests for PDFs.
+app.use(
+  compression({
+    level: 3,
+    brotli: { params: { [zlib.BROTLI_PARAM_QUALITY]: 3 } },
+    filter: (_req, res) => String(res.getHeader('content-type')).includes('application/json'),
+  }),
+);
+const viewJob = (req: express.Request, job: RenderJob) =>
+  req.get('X-Microbook-View') === 'editor' ? editorJob(job) : job;
+// Commands without a browser Origin are private server clients. A trusted
+// reverse proxy must authenticate them and preserve Host for the editor.
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    const origin = req.get('Origin'),
+      site = req.get('Sec-Fetch-Site');
+    let reject = site === 'cross-site' || site === 'same-site';
+    if (origin) {
+      try {
+        const url = new URL(origin);
+        reject ||= !['https:', 'http:'].includes(url.protocol) || url.host !== req.get('Host')?.toLowerCase();
+      } catch {
+        reject = true;
+      }
+    }
+    if (reject) {
+      const requestId = randomUUID();
+      res
+        .set('X-Request-Id', requestId)
+        .status(403)
+        .json({ code: 'forbidden', error: 'Use the same origin as this library.', requestId });
+      return;
+    }
+  }
+  next();
+});
+// The versioned API parses JSON after assigning request IDs so even malformed
+// JSON has a bounded error that does not echo user text.
+const editorJson = express.json({ limit: '250kb' });
+app.use((req, res, next) =>
+  req.path.startsWith('/api/v1/') || req.path === '/api/v1' ? next() : editorJson(req, res, next),
+);
 app.use(
   '/api/image-test-print',
   imageTestPrint(
@@ -44,6 +93,7 @@ app.use(
   ),
 );
 app.use((_req, res, next) => {
+  res.vary('X-Microbook-View');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   next();
@@ -81,8 +131,9 @@ function uploadedImage(file?: Express.Multer.File) {
     : imageTypes.get(extension);
   if (!mediaType)
     throw Object.assign(new Error('Choose a PNG, JPEG, WebP, GIF, or SVG image'), { status: 422 });
+  let dimensions;
   try {
-    imageDimensions(file.buffer, mediaType);
+    dimensions = imageDimensions(file.buffer, mediaType);
   } catch (error) {
     throw Object.assign(error instanceof Error ? error : new Error('Invalid image'), { status: 422 });
   }
@@ -92,7 +143,7 @@ function uploadedImage(file?: Express.Multer.File) {
       : mediaType === 'image/svg+xml'
         ? '.svg'
         : `.${mediaType.split('/')[1]}`;
-  return { mediaType, extension: canonicalExtension };
+  return { mediaType, dimensions, extension: canonicalExtension };
 }
 const getDocument = (id: string) => {
   const doc = store.documents.get(id);
@@ -104,6 +155,28 @@ const getJob = (id: string) => {
   if (!job) throw Object.assign(new Error('Render not found'), { status: 404 });
   return job;
 };
+async function publishPreview(doc: BookDocument, job: RenderJob) {
+  // Agent proofs only become the working preview when the user applies one.
+  if (job.proofOnly) {
+    job.proofOnly = false;
+    await store.saveJob(job);
+  }
+  const { settings, metadata, result } = job;
+  doc.lastRenderId = job.id;
+  doc.lastRenderIds = { ...doc.lastRenderIds, [settings.mode]: job.id };
+  doc.renderStats = {
+    ...doc.renderStats,
+    [settings.mode]: {
+      settings,
+      metadata,
+      pages: result!.pages,
+      sheets: result!.sheets,
+      cells: result!.cells.length,
+    },
+  };
+  await store.saveDocument(doc);
+  await store.prune(doc.id);
+}
 async function pump() {
   if (busy || !worker?.connected || !rendererFingerprint || stopping) return;
   const job = [...store.jobs.values()].find((j) => j.status === 'queued');
@@ -114,11 +187,22 @@ async function pump() {
   job.phase = 'Starting';
   job.startedAt = date();
   job.updatedAt = date();
+  const document = getDocument(job.documentId);
+  if ((job.contentRevision || 0) !== (document.contentRevision || 0)) {
+    job.status = 'failed';
+    job.phase = 'Failed';
+    job.error = 'The source changed before this job started. Submit the updated book.';
+    busy = false;
+    current = undefined;
+    await store.saveJob(job);
+    void pump();
+    return;
+  }
   await store.saveJob(job);
   worker.send({
     type: 'render',
     job,
-    document: getDocument(job.documentId),
+    document,
     documentDir: store.documentDir(job.documentId),
     outputDir: store.renderDir(job.id),
     baseUrl,
@@ -157,7 +241,7 @@ function startWorker() {
           job.phase = message.phase;
           job.progress = message.progress;
           job.updatedAt = date();
-          await store.saveJob(job);
+          // Progress lives in memory. Persist job transitions, not every tick.
         }
         if (message.type === 'complete') {
           job.status = 'completed';
@@ -167,20 +251,11 @@ function startWorker() {
           job.updatedAt = date();
           await store.saveJob(job);
           const doc = getDocument(job.documentId);
-          doc.lastRenderId = job.id;
-          doc.lastRenderIds = { ...doc.lastRenderIds, [job.settings.mode]: job.id };
-          doc.renderStats = {
-            ...doc.renderStats,
-            [job.settings.mode]: {
-              settings: job.settings,
-              metadata: job.metadata,
-              pages: job.result!.pages,
-              sheets: job.result!.sheets,
-              cells: job.result!.cells.length,
-            },
-          };
-          await store.saveDocument(doc);
-          await store.prune(doc.id);
+          if (job.proofOnly || (doc.contentRevision || 0) !== (job.contentRevision || 0)) {
+            store.lease(job.id);
+            return;
+          }
+          await publishPreview(doc, job);
         }
         if (message.type === 'failed') {
           job.status = 'failed';
@@ -216,6 +291,7 @@ app.get('/api/health', (_req, res) =>
   res.json({
     ok: true,
     version,
+    revision: process.env.MICROBOOK_REVISION || undefined,
     rendererReady: !!rendererFingerprint,
     fingerprint: rendererFingerprint,
     error: workerError,
@@ -260,19 +336,22 @@ app.get('/api/metadata/lookup', async (req, res) => {
     });
   }
 });
-app.post('/api/documents', upload.single('file'), async (req, res) => {
-  if (!req.file) return res.status(400).json({ error: 'Choose a file' });
+async function addBook(file: Express.Multer.File) {
   const id = randomUUID();
   const started = performance.now();
   try {
-    const doc = await importDocument(req.file.buffer, req.file.originalname, id, store.documentDir(id));
+    const doc = await importDocument(file.buffer, file.originalname, id, store.documentDir(id));
     doc.importMs = performance.now() - started;
     await store.saveDocument(doc);
-    res.status(201).json(doc);
+    return doc;
   } catch (error) {
     await fs.rm(store.documentDir(id), { recursive: true, force: true });
     throw Object.assign(new Error(errorMessage(error)), { status: 422 });
   }
+}
+app.post('/api/documents', upload.single('file'), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'Choose a file' });
+  res.status(201).json(await addBook(req.file));
 });
 app.get('/api/documents', (_req, res) =>
   res.json(
@@ -287,7 +366,7 @@ app.get('/api/documents', (_req, res) =>
         originalName: doc.originalName,
         createdAt: doc.createdAt,
         renders: [...store.jobs.values()]
-          .filter((j) => j.documentId === doc.id)
+          .filter((j) => j.documentId === doc.id && (!j.proofOnly || j.saved))
           .map((j) => ({
             id: j.id,
             status: j.status,
@@ -301,19 +380,35 @@ app.get('/api/documents', (_req, res) =>
       })),
   ),
 );
-app.get('/api/documents/:id', (req, res) =>
-  res.json({
-    ...getDocument(req.params.id),
-    rendererFingerprint,
-    renders: [...store.jobs.values()].filter((j) => j.documentId === req.params.id),
-  }),
-);
+app.get('/api/documents/:id', (req, res) => {
+  const doc = getDocument(req.params.id);
+  let renders = [...store.jobs.values()].filter((j) => j.documentId === doc.id);
+  // Request only the previews the editor will mount. History already has the
+  // list of kept versions. Loading years of text maps blocks the UI thread.
+  if (req.get('X-Microbook-View') === 'editor') {
+    const requested = new Set([
+      ...(req.get('X-Microbook-Renders') || '').split(',').slice(0, 8),
+      doc.lastRenderId,
+      ...Object.values(doc.lastRenderIds || {}),
+    ]);
+    for (const mode of ['classic', 'book']) {
+      const latest = renders
+        .filter((j) => !j.proofOnly && j.status === 'completed' && j.settings.mode === mode)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+      if (latest) requested.add(latest.id);
+    }
+    renders = renders.filter((j) => requested.has(j.id));
+    for (const job of renders) store.lease(job.id);
+  }
+  res.vary('X-Microbook-Renders');
+  res.json({ ...doc, rendererFingerprint, renders: renders.map((j) => viewJob(req, j)) });
+});
 app.patch('/api/documents/:id', async (req, res) => {
   const doc = getDocument(String(req.params.id));
   const metadata = metadataSchema.parse(req.body.metadata);
   const updated = { ...doc, metadata };
   await store.saveDocument(updated);
-  res.json(updated);
+  res.json(req.get('X-Microbook-View') === 'editor' ? { metadata } : updated);
 });
 app.post('/api/documents/:id/text', async (req, res) => {
   const doc = getDocument(String(req.params.id));
@@ -323,7 +418,7 @@ app.post('/api/documents/:id/text', async (req, res) => {
 });
 app.post('/api/documents/:id/images', upload.single('file'), async (req, res) => {
   const doc = getDocument(String(req.params.id));
-  const { mediaType, extension } = uploadedImage(req.file);
+  const { mediaType, dimensions, extension } = uploadedImage(req.file);
   const id = randomUUID();
   const assetId = `custom-asset-${id}`;
   const assetPath = `custom-assets/${assetId}${extension}`;
@@ -334,6 +429,7 @@ app.post('/api/documents/:id/images', upload.single('file'), async (req, res) =>
     assetId,
     path: assetPath,
     mediaType,
+    ...dimensions,
     title: String(req.body.title || '').trim() || 'Custom image',
     alt: String(req.body.alt || ''),
   });
@@ -342,7 +438,7 @@ app.post('/api/documents/:id/images', upload.single('file'), async (req, res) =>
 });
 app.put('/api/documents/:id/images/:blockId', upload.single('file'), async (req, res) => {
   const doc = getDocument(String(req.params.id));
-  const { mediaType, extension } = uploadedImage(req.file);
+  const { mediaType, dimensions, extension } = uploadedImage(req.file);
   const assetId = `custom-asset-${randomUUID()}`;
   const assetPath = `custom-assets/${assetId}${extension}`;
   await fs.mkdir(path.join(store.documentDir(doc.id), 'custom-assets'), { recursive: true });
@@ -354,6 +450,7 @@ app.put('/api/documents/:id/images/:blockId', upload.single('file'), async (req,
     id: assetId,
     path: assetPath,
     mediaType,
+    ...dimensions,
     alt: String(req.body.alt || '').trim() || old?.alt || 'Replacement image',
     custom: true,
   };
@@ -406,27 +503,25 @@ app.get('/api/documents/:id/assets/:asset', async (req, res) => {
     .type(rotation ? 'image/svg+xml' : output.mode === 'original' ? asset.mediaType : 'image/png')
     .sendFile(file, { dotfiles: 'allow' });
 });
-app.post('/api/documents/:id/renders', async (req, res) => {
-  const doc = getDocument(req.params.id);
+async function submitRender(
+  doc: BookDocument,
+  settings: RenderSettings,
+  force = false,
+  proofOnly = false,
+  metadata: Metadata = doc.metadata,
+) {
+  const fail = (message: string, status: number): never => {
+    throw Object.assign(new Error(message), { status });
+  };
   if (doc.diagnostics.some((d) => d.code === 'legacy-source-unavailable'))
-    return res.status(422).json({
-      error:
-        'The original source is unavailable. You can still print this PDF; open the original book to create a new layout.',
-    });
-  const settings = effectiveSettings(
-    settingsSchema.parse({ ...req.body.settings, ...(doc.format === 'pdf' ? { mode: 'book' } : {}) }),
-  );
+    fail('The original source is unavailable. Open the original book to create a new layout.', 422);
+  const sectionIds = new Set(doc.sections.map((s) => s.id));
   if (
     settings.selectedSections &&
-    (!settings.selectedSections.length ||
-      settings.selectedSections.some((s) => !doc.sections.some((section) => section.id === s)))
+    (!settings.selectedSections.length || settings.selectedSections.some((id) => !sectionIds.has(id)))
   )
-    return res.status(422).json({ error: 'Select at least one valid section' });
-  if (!rendererFingerprint)
-    return res.status(503).json({
-      error: workerError || 'Renderer is starting; try again shortly',
-    });
-  const metadata = structuredClone(doc.metadata);
+    fail('Select at least one valid section', 422);
+  if (!rendererFingerprint) fail(workerError || 'Renderer is starting. Try again shortly.', 503);
   const cacheKey = createHash('sha256')
     .update(
       JSON.stringify({
@@ -434,6 +529,10 @@ app.post('/api/documents/:id/renders', async (req, res) => {
         contentRevision: doc.contentRevision || 0,
         metadata,
         settings,
+        printDay:
+          settings.mode === 'book' && doc.format !== 'pdf' && settings.rich.printDate
+            ? date().slice(0, 10)
+            : undefined,
         rendererFingerprint,
       }),
     )
@@ -442,16 +541,14 @@ app.post('/api/documents/:id/renders', async (req, res) => {
     (j) =>
       j.documentId === doc.id &&
       j.cacheKey === cacheKey &&
-      ['completed', 'queued', 'running'].includes(j.status),
+      (j.status === 'completed' || (!!j.proofOnly === proofOnly && activeJob(j))),
   );
-  if (cached && !req.body.force) {
+  if (cached && !force) {
     store.lease(cached.id);
-    if (cached.status === 'completed') {
-      doc.lastRenderId = cached.id;
-      doc.lastRenderIds = { ...doc.lastRenderIds, [settings.mode]: cached.id };
-      await store.saveDocument(doc);
+    if (!proofOnly && cached.status === 'completed') {
+      await publishPreview(doc, cached);
     }
-    return res.json({ ...cached, cached: cached.status === 'completed' });
+    return { ...cached, cached: cached.status === 'completed' };
   }
   const job: RenderJob = {
     version: 1,
@@ -459,7 +556,8 @@ app.post('/api/documents/:id/renders', async (req, res) => {
     documentId: doc.id,
     contentRevision: doc.contentRevision || 0,
     settings,
-    metadata,
+    metadata: structuredClone(metadata),
+    proofOnly,
     cacheKey,
     status: 'queued',
     phase: 'Queued',
@@ -469,15 +567,23 @@ app.post('/api/documents/:id/renders', async (req, res) => {
   };
   await store.saveJob(job);
   void pump();
-  res.status(202).json(job);
+  return job;
+}
+app.post('/api/documents/:id/renders', async (req, res) => {
+  const doc = getDocument(req.params.id);
+  const settings = effectiveSettings({
+    ...req.body.settings,
+    ...(doc.format === 'pdf' ? { mode: 'book', studio: {} } : {}),
+  });
+  const job = await submitRender(doc, settings, !!req.body.force);
+  res.status(job.status === 'completed' ? 200 : 202).json(viewJob(req, job));
 });
 app.get('/api/renders/:id', (req, res) => {
   const job = getJob(req.params.id);
   store.lease(job.id);
-  res.json(job);
+  res.json(viewJob(req, job));
 });
-app.post('/api/renders/:id/cancel', async (req, res) => {
-  const job = getJob(req.params.id);
+async function cancelJob(job: RenderJob) {
   if (activeJob(job)) {
     job.status = 'cancelled';
     job.phase = 'Cancelled';
@@ -488,8 +594,13 @@ app.post('/api/renders/:id/cancel', async (req, res) => {
       cancelTimer = setTimeout(() => worker?.kill('SIGKILL'), 5000);
     }
   }
-  res.json(job);
-});
+  return job;
+}
+app.post('/api/renders/:id/cancel', async (req, res) => res.json(await cancelJob(getJob(req.params.id))));
+app.use(
+  '/api/v1',
+  await studioRouter({ store, version, upload, getDocument, getJob, submitRender, addBook, cancelJob }),
+);
 app.post('/api/renders/:id/lease', (req, res) => {
   getJob(req.params.id);
   store.lease(req.params.id);
@@ -547,7 +658,7 @@ app.patch('/api/renders/:id', async (req, res) => {
   }
   await store.saveJob(job);
   store.lease(job.id);
-  res.json(job);
+  res.json(viewJob(req, job));
 });
 app.post('/api/renders/:id/export', async (req, res) => {
   const job = getJob(req.params.id);

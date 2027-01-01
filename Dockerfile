@@ -53,11 +53,14 @@ COPY --from=build /workspace/apps/server/package.json apps/server/package.json
 COPY --from=build /workspace/apps/web/package.json apps/web/package.json
 COPY --from=build /workspace/packages packages
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+COPY --from=build /workspace/tools/book.mjs tools/book.mjs
 COPY --from=build /workspace/resources resources
 COPY --from=build /workspace/dist dist
 COPY --from=build /workspace/apps/web/dist apps/web/dist
 # pdfinfo is also needed when reading historical exports.
 RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
+ARG MICROBOOK_REVISION
+ENV MICROBOOK_REVISION=${MICROBOOK_REVISION}
 EXPOSE 7777
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s CMD node -e "fetch('http://127.0.0.1:7777/api/health').then(r=>r.json()).then(h=>process.exit(h.rendererReady?0:1)).catch(()=>process.exit(1))"

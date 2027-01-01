@@ -153,35 +153,48 @@ export function Preview(props: Props) {
     const retainPages = props.loadingMode === 'all';
     const retainedDestroy = new Map<any, () => void>();
     const requestPreload = (through: number, restart = false) => {
-      if (restart) nextPreloadIndex = 0;
-      preloadThrough = Math.min(viewer.pagesCount, Math.max(preloadThrough, through));
-      if (preloadRunning || !preloadThrough) return;
+      const end = Math.min(viewer.pagesCount, through);
+      // Jump directly to the new window when restoring a place or following
+      // a link. Rendering every skipped side would evict useful canvases.
+      const start = retainPages ? 0 : Math.max(0, end - PREVIEW_PAGE_BATCH);
+      if (restart || end < preloadThrough || start > nextPreloadIndex) nextPreloadIndex = start;
+      preloadThrough = end;
+      if (preloadRunning || nextPreloadIndex >= preloadThrough || !activeRef.current) return;
       preloadRunning = true;
+      const draw = async (index: number) => {
+        const pageView = viewer.getPageView(index);
+        if (!pageView.pdfPage) {
+          const page = await adapterPdf.getPage(index + 1);
+          if (
+            stopped ||
+            !activeRef.current ||
+            index >= preloadThrough ||
+            (!retainPages && index < preloadThrough - PREVIEW_PAGE_BATCH)
+          )
+            return;
+          if (!pageView.pdfPage) pageView.setPdfPage(page);
+        }
+        if (pageView.renderingState !== 0) return;
+        const renderingQueue = pageView.renderingQueue;
+        pageView.renderingQueue = undefined;
+        try {
+          await pageView.draw();
+        } finally {
+          pageView.renderingQueue = renderingQueue;
+        }
+      };
       void (async () => {
         try {
-          while (!stopped) {
-            if (nextPreloadIndex >= preloadThrough) break;
-            const start = nextPreloadIndex;
-            const end = preloadThrough;
-            nextPreloadIndex = end;
-            await Promise.all(
-              Array.from({ length: end - start }, (_, offset) => start + offset).map(async (index) => {
-                const pageView = viewer.getPageView(index);
-                if (!pageView.pdfPage) pageView.setPdfPage(await adapterPdf.getPage(index + 1));
-                if (stopped || pageView.renderingState !== 0) return;
-                const renderingQueue = pageView.renderingQueue;
-                pageView.renderingQueue = undefined;
-                try {
-                  await pageView.draw();
-                } finally {
-                  pageView.renderingQueue = renderingQueue;
-                }
-              }),
-            );
+          // Leave time for input, the visible page and the PDF text layer
+          // between small batches, even when loading an entire book.
+          while (!stopped && activeRef.current && nextPreloadIndex < preloadThrough) {
+            const drawing = [draw(nextPreloadIndex++)];
+            if (nextPreloadIndex < preloadThrough) drawing.push(draw(nextPreloadIndex++));
+            await Promise.allSettled(drawing);
+            if (nextPreloadIndex < preloadThrough) await new Promise((resolve) => setTimeout(resolve, 0));
           }
         } finally {
           preloadRunning = false;
-          if (!stopped && nextPreloadIndex < preloadThrough) requestPreload(preloadThrough);
         }
       })();
     };
@@ -203,8 +216,9 @@ export function Preview(props: Props) {
       });
       layer.append(hit);
     };
-    const overlays = () => {
-      for (let p = 0; p < job.result!.pages; p++) {
+    const overlays = (side?: number) => {
+      const end = side === undefined ? job.result!.pages : side + 1;
+      for (let p = side ?? 0; p < end; p++) {
         const page = viewer.getPageView(p);
         if (!page?.div) continue;
         if (job.settings.mode !== 'book') continue;
@@ -293,11 +307,11 @@ export function Preview(props: Props) {
       }
     };
     revealReady.current = revealVisiblePage;
-    events.on('pagerendered', () => {
+    events.on('pagerendered', ({ pageNumber }: { pageNumber: number }) => {
       if (!stopped && activeRef.current) {
         setLoading(false);
         revealVisiblePage();
-        overlays();
+        overlays(pageNumber - 1);
       }
     });
     events.on('scalechanging', ({ scale }: { scale: number }) => {
@@ -419,7 +433,8 @@ export function Preview(props: Props) {
     }
     viewer.update();
     if (props.loadingMode === 'all') preloadPages.current(viewer.pagesCount, true);
-    else if (props.loadingMode === 'smooth') preloadPages.current(PREVIEW_PAGE_BATCH, true);
+    else if (props.loadingMode === 'smooth')
+      preloadPages.current(previewPagesThrough(viewer.currentPageNumber), true);
     props.onZoom(viewer.currentScale);
     window.cancelAnimationFrame(revealFrame.current || 0);
     revealFrame.current = window.requestAnimationFrame(() => revealReady.current());

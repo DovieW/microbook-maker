@@ -1,85 +1,58 @@
 # Self-hosting and upgrades
 
-MicroBook Maker listens on **7777**. Express serves the interface and API; a child worker owns Chromium. The container does not launch Nginx or PM2.
-
-## Published release
-
-```sh
-docker compose -f docker-compose.release.yml up -d
-```
-
-This file pins `2.5.3` and binds to localhost. For a network installation, configure an authenticated proxy or trusted-network port mapping.
-
-Starting with `2.5.1`, Docker selects the matching image for Linux x86-64 or ARM64, including Oracle Ampere. To test before the image is published, build from source below. The ARM64 image uses Debian Chromium, so line breaks may differ from the pinned x86-64 engine. Previously generated PDFs stay unchanged.
-
-Set `MICROBOOK_IMAGE=dovieuu/microbook-maker@sha256:...` to pin an immutable digest. Use the same compose project name and volume names when switching files. Use a release only after its verification and publication are complete.
-
 ## New installation
+
+From the repository, Docker builds a runtime for Linux x86-64 or ARM64.
 
 ```sh
 docker compose -f docker-compose.production.yml up --build -d
+curl -fsS http://127.0.0.1:7777/api/health
 ```
 
-Use the same command on x86-64 and ARM64. No emulation is needed.
+Open [localhost:7777](http://localhost:7777) once `rendererReady` is true. The ARM64 image uses Debian Chromium, so pagination can differ from the x86-64 reference engine. An existing PDF keeps its bytes on either platform.
 
-The compose file retains the existing `mbm-generated` and `mbm-uploads` volume names and the persistent container paths:
+The Compose files bind port 7777 to loopback. Anyone reaching it gets full library access. See [access controls](SECURITY.md) before connecting another device. The service runs one writer and one Chromium render worker per library.
 
-- `/app/be/generated`
-- `/app/be/uploads`
+## Storage
 
-Use the same compose project name as an existing installation to retain its named volumes. For TrueNAS bind mounts, retain the exact host paths already configured. Environment overrides `GENERATED_DIR` and `UPLOADS_DIR` are available for other layouts. Port 7777 remains unchanged.
+| Container path | Named volume | Contents |
+| --- | --- | --- |
+| `/app/be/uploads` | `mbm-uploads` | Sources, document records, assets and `.studio/records.json` (layouts, local feedback and retry receipts) |
+| `/app/be/generated` | `mbm-generated` | Job records, printable PDFs, booklet reading files and thumbnails |
 
-## Release candidate on separate storage
+Retain the Compose project name and both volume names. For bind mounts, retain the actual host paths. Include hidden files. Custom storage paths use `UPLOADS_DIR` and `GENERATED_DIR`. Give the runtime user write access to both and a writable temporary directory for Chromium. Client-side drafts and preferences stay in the browser.
 
-Build the runtime image after verification:
+## Test an upgrade
+
+1. Record the running image digest, configuration, library IDs and checksums of a few kept PDFs. Take a consistent, protected backup of **both** volumes with writes stopped.
+2. Restore to separate candidate directories. Use synthetic files for an empty smoke test. Never run two writers against the same mounts.
+3. Build from the chosen source revision and start a candidate on a different loopback port.
 
 ```sh
-npm run mb -- check --suite full
-docker build --target runtime -t microbook-maker:release-candidate .
-```
-
-Record the currently installed image digest and take a snapshot/backup of **both** persistent volumes. Copy the data into separate candidate directories; do not point the candidate at live production volumes.
-
-```sh
+sha=$(git rev-parse HEAD)
+docker build --target runtime --build-arg MICROBOOK_REVISION="$sha" \
+  --label org.opencontainers.image.revision="$sha" -t "microbook-maker:3-$sha" .
 docker run -d --name microbook-candidate --init \
   -p 127.0.0.1:7780:7777 \
-  -v /absolute/path/candidate/uploads:/app/be/uploads \
-  -v /absolute/path/candidate/generated:/app/be/generated \
-  microbook-maker:release-candidate
-```
-
-Check [localhost:7780](http://localhost:7780). Open a historical item, inspect its metadata, and verify that its PDF download matches the original bytes. Import an EPUB, Apply different settings, reload with an unapplied draft, Print/Download, cancel/retry, and reopen a kept version inline from History. Confirm `/api/health` reports `rendererReady: true`.
-
-The compatibility reader adds versioned document/render records while retaining old flat files and download URLs. It never replaces a historical export with a freshly rendered approximation. A malformed historical record or missing original file is reported in server logs for repair; existing flat download URLs still work while their files remain present.
-
-## Switching and rollback
-
-After the candidate and a physical duplex/folding check are accepted, stop the old application and start the verified image with the original mounts and port. Keep the prior digest and pre-upgrade volume snapshot.
-
-For rollback, stop the new container, restore the recorded old image and both volume snapshots, and restart with the original configuration. Do not rely on a mutable `latest` tag as the rollback identifier. Never use `docker compose down -v` during an upgrade.
-
-CI splits browser tests across four isolated jobs. Type checks, unit tests and render checks run alongside them. Release tags also check the full book corpus and both native images before publication. To reproduce a browser job, run `npm run mb -- test --ui-shard 1/4` with the corresponding shard number. A successful CI run does not switch a running TrueNAS installation.
-
-## Health and logs
-
-```sh
+  --mount type=bind,src=/absolute/path/candidate/uploads,dst=/app/be/uploads \
+  --mount type=bind,src=/absolute/path/candidate/generated,dst=/app/be/generated \
+  "microbook-maker:3-$sha"
+curl -fsS http://127.0.0.1:7780/api/health
 docker logs microbook-candidate
-curl http://127.0.0.1:7780/api/health
 ```
 
-Interrupted jobs remain in the Library and can be retried. Queued jobs resume after restart. Failed Apply keeps the last successful preview. Kept versions are retained until unkept or their book is removed. The latest completed Basic/Rich PDFs remain available automatically.
+Check History, book and version IDs, PDF checksums and booklet reading files. Import a test book, Apply, cancel and retry, download a PDF and reopen it after restart. Confirm that [a scripted proof](docs/AGENT_API.md) leaves the editor's applied version alone.
 
-## Print check
+The compatibility reader retains historical exports and their source bytes. It reports missing or malformed records in the server logs. Queued jobs resume after restart. Interrupted jobs can be retried. The last completed version per mode and kept versions stay available.
 
-Print at **100% / actual size**, Letter portrait, with printer scaling disabled. Use the duplex edge setting used by your existing Classic workflow. Compare a two-sided sheet against the original cell sequence before folding/cutting. The automated suite checks Letter geometry, 16 cells per side, side transitions, complete text, and Classic pixels. It cannot verify your printer's feed direction, unprintable margins, ink legibility at 4.5 pt, or the physical folding result.
+## Switch and recover
 
-### Test a candidate over Tailscale
-
-On the host running the loopback candidate, forward a port to devices on the tailnet.
+Drain incoming work and stop the previous writer. If the old library changed during testing, back up both volumes again and verify a fresh copy. Route all hostnames to the same verified writer. For an already built local image or a published digest, set `MICROBOOK_IMAGE` explicitly.
 
 ```sh
-tailscale serve --bg --tcp=36243 tcp://127.0.0.1:7780
-tailscale serve status
+MICROBOOK_IMAGE="microbook-maker:3-$sha" docker compose -f docker-compose.release.yml up -d
 ```
 
-Connect the test device to the tailnet and open port 36243 on the candidate host's MagicDNS name. Remove the forwarding rule after testing with `tailscale serve --tcp=36243 off`.
+Check health, History and downloads through the actual entry point. Keep the old image and snapshot intact. If rollback is needed, stop writes, preserve any new books and versions, and reconcile them before restoring the prior configuration and matching storage. Avoid `docker compose down -v` because it deletes named volumes.
+
+Publishing a source release, building a container and updating a running server are separate operations. See [release checks](docs/RELEASE_CHECKLIST.md) and [physical printing](docs/PRINT_REFINEMENTS.md).

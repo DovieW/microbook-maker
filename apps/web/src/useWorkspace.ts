@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   activeJob,
   newRichFeatures,
+  initialSections,
+  resolveArtwork,
   imageOrderToken,
   orderedContent,
   sourceLocation,
@@ -82,6 +84,58 @@ export function useWorkspace() {
   const preview = kept || currentPreview;
   const draft = docPrefs?.drafts[mode] || prefs.settings[mode];
   const metadata = kept?.metadata || docPrefs?.metadata || doc?.metadata;
+  const arranged = useMemo(
+    () => (doc ? resolveArtwork(doc, kept ? settingsSchema.parse(kept.settings) : draft) : draft),
+    [doc, kept, draft],
+  );
+  type Snapshot = { settings: RenderSettings; metadata: Metadata; manualFields?: string[] };
+  const scope = [doc?.id, mode, doc?.contentRevision].join('/');
+  const [stack, setStack] = useState<{ scope: string; past: Snapshot[]; future: Snapshot[] }>({
+    scope,
+    past: [],
+    future: [],
+  });
+  const { past, future } = stack.scope === scope ? stack : { past: [], future: [] };
+  const snapshot = (): Snapshot => ({
+    settings: draft,
+    metadata: metadata!,
+    manualFields: docPrefs?.manualFields,
+  });
+  const remember = () => {
+    if (doc && metadata && !kept) setStack({ scope, past: [...past.slice(-39), snapshot()], future: [] });
+  };
+  function moveHistory(forward: boolean) {
+    const next = (forward ? future : past).at(-1);
+    if (!next || !doc || kept || !metadata) return;
+    setStack({
+      scope,
+      past: forward ? [...past, snapshot()] : past.slice(0, -1),
+      future: forward ? future.slice(0, -1) : [...future, snapshot()],
+    });
+    prefs.edit(doc.id, next.settings);
+    prefs.document(doc.id, { metadata: next.metadata, manualFields: next.manualFields });
+    setError('');
+  }
+  useEffect(() => {
+    const handle = (e: KeyboardEvent) => {
+      if (
+        !doc ||
+        kept ||
+        e.defaultPrevented ||
+        (!e.metaKey && !e.ctrlKey) ||
+        e.altKey ||
+        (e.target as HTMLElement)?.closest?.('input,textarea,[contenteditable="true"],[role="textbox"]') ||
+        document.querySelector('[role="dialog"]:not(.tools-drawer),.folding-simulator')
+      )
+        return;
+      const key = e.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
+      e.preventDefault();
+      moveHistory(e.shiftKey || key === 'y');
+    };
+    window.addEventListener('keydown', handle);
+    return () => window.removeEventListener('keydown', handle);
+  });
   const cell = Math.min(
     kept ? keptCell : (docPrefs?.cells?.[mode] ?? docPrefs?.cell ?? 0),
     (preview?.result?.cells.length || 1) - 1,
@@ -90,6 +144,7 @@ export function useWorkspace() {
     !!doc &&
     !kept &&
     (!preview ||
+      preview.proofOnly ||
       (doc.contentRevision || 0) !== (preview.contentRevision || 0) ||
       !equal(effectiveSettings(draft), effectiveSettings(preview.settings)) ||
       !equal(metadata, preview.metadata));
@@ -99,10 +154,22 @@ export function useWorkspace() {
   const active = activeJob(job);
   const other = preview && doc?.renderStats?.[preview.settings.mode === 'book' ? 'classic' : 'book'];
   const difference = other && preview?.result ? preview.result.pages - other.pages : undefined;
-  const imageEntries = useMemo(
-    () => (doc ? imageLocations(doc, preview?.result, kept?.settings || draft) : []),
+  const allImageEntries = useMemo(
+    () => (doc ? imageLocations(doc, preview?.result, kept?.settings || draft, true) : []),
     [doc, preview, draft, kept],
   );
+  const imageEntries = useMemo(
+    () =>
+      allImageEntries.filter(
+        ({ heading, block }) => !heading || (kept?.settings || draft).imageTreatments?.[block.id],
+      ),
+    [allImageEntries, kept, draft],
+  );
+  const imageLookup = useMemo(() => {
+    const positions = new Map(imageEntries.map((entry, i) => [entry.block.id, i]));
+    const entries = new Map(allImageEntries.map((entry) => [entry.block.id, entry]));
+    return { positions, entries };
+  }, [allImageEntries, imageEntries]);
   const selectImage = (id: string) => {
     setSelectedSectionId(undefined);
     setSelectedSectionCell(undefined);
@@ -112,7 +179,7 @@ export function useWorkspace() {
     if (!doc) return;
     setSelectedSectionId(undefined);
     setSelectedSectionCell(undefined);
-    const entry = imageLocations(doc, preview?.result, draft, true).find((i) => i.block.id === id);
+    const entry = allImageEntries.find((i) => i.block.id === id);
     const target = entry?.cell || entry?.context;
     if (target) goTo(target.index, entry?.region);
     prefs.document(doc.id, {
@@ -135,13 +202,11 @@ export function useWorkspace() {
   const openImages = (id?: string) => {
     if (!doc) return;
     if (id) selectImage(id);
-    else if (
-      !imageLocations(doc, preview?.result, draft, true).some((i) => i.block.id === docPrefs?.selectedImageId)
-    ) {
+    else if (!allImageEntries.some((i) => i.block.id === docPrefs?.selectedImageId)) {
       const initial =
         imageEntries.find((i) => i.cell?.page === preview?.result?.cells[cell]?.page) ||
         imageEntries[0] ||
-        imageLocations(doc, preview?.result, draft, true)[0];
+        allImageEntries[0];
       if (initial) prefs.document(doc.id, { selectedImageId: initial.block.id });
     }
     setImagesOpen(true);
@@ -315,12 +380,12 @@ export function useWorkspace() {
           : sourceLocation(preview?.documentId === document.id ? preview.result?.cells[cell] : undefined);
       try {
         if (!equal(meta, document.metadata)) {
-          const updated = await api<BookDocument>(`/api/documents/${document.id}`, {
+          const updated = await api<Pick<BookDocument, 'metadata'>>(`/api/documents/${document.id}`, {
             method: 'PATCH',
             body: JSON.stringify({ metadata: meta }),
           });
           if (generation.current !== sequence) return;
-          setDoc(updated);
+          setDoc({ ...document, metadata: updated.metadata });
         }
         const next = await post<RenderJob>(`/api/documents/${document.id}/renders`, {
           settings: structuredClone(settings),
@@ -346,7 +411,13 @@ export function useWorkspace() {
     },
     [accept, previews, preview, cell, mode, imagesOpen],
   );
-  async function openDocument(id: string, savedId?: string, preferredMode?: Mode, showLayout = false) {
+  async function openDocument(
+    id: string,
+    savedId?: string,
+    preferredMode?: Mode,
+    showLayout = false,
+    focus?: number,
+  ) {
     clearTimeout(successTimer.current);
     setApplySuccessSerial(0);
     output.cancel();
@@ -361,19 +432,43 @@ export function useWorkspace() {
     setJob(undefined);
     setPreviews({});
     try {
-      const document = await api<DocumentDetail>(`/api/documents/${id}`);
+      const local = usePreferences.getState().documents[id];
+      const requested = [
+        savedId,
+        local?.pendingId,
+        local?.previewId,
+        ...Object.values(local?.previewIds || {}),
+      ]
+        .filter((id) => id && /^[\w-]{1,100}$/.test(id))
+        .join(',');
+      const document = await api<DocumentDetail>(`/api/documents/${id}`, {
+        headers: { 'X-Microbook-Renders': requested },
+      });
       if (generation.current !== sequence) return;
       setDoc(document);
       const state = usePreferences.getState();
       const stored = state.documents[id];
       const keptId = savedId;
       const saved = document.renders.find((r) => r.id === keptId && r.status === 'completed');
+      if (savedId && !saved) setError('This proof is unavailable. Opening the current book.');
       setKept(saved);
-      setKeptCell(0);
+      const at = focus === undefined ? undefined : saved?.result?.cells[focus];
+      setKeptCell(at?.index || 0);
+      if (saved && at)
+        setJump({
+          id: saved.id,
+          page: at.page + 1,
+          x: at.x,
+          y: at.y,
+          width: at.width,
+          height: at.height,
+          serial: ++jumpSerial.current,
+          cue: true,
+        });
       const available: Partial<Record<Mode, RenderJob>> = {};
       for (const target of ['classic', 'book'] as const) {
         const completed = document.renders
-          .filter((r) => r.settings.mode === target && r.status === 'completed' && r.result)
+          .filter((r) => !r.proofOnly && r.settings.mode === target && r.status === 'completed' && r.result)
           .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
         available[target] =
           completed.find((r) => r.id === stored?.previewIds?.[target]) ||
@@ -386,13 +481,27 @@ export function useWorkspace() {
           ? 'book'
           : preferredMode ||
             stored?.mode ||
+            (document.lastRenderId &&
+              document.renders.find((render) => render.id === document.lastRenderId)?.settings.mode) ||
             state.explicitMode ||
-            (document.format === 'epub' ? 'book' : 'classic');
+            (document.format === 'txt' ? 'classic' : 'book');
       const completed = available[mode];
       const drafts = { ...stored?.drafts };
       for (const target of ['classic', 'book'] as const)
         drafts[target] = settingsSchema.parse(
-          drafts[target] || available[target]?.settings || state.settings[target],
+          drafts[target] ||
+            available[target]?.settings ||
+            (target === 'book'
+              ? {
+                  ...state.settings.book,
+                  rich: newRichFeatures(),
+                  selectedSections: initialSections(document),
+                  studio:
+                    document.format === 'pdf'
+                      ? defaultSettings().studio
+                      : { ...state.settings.book.studio, targetSheets: 0 },
+                }
+              : state.settings[target]),
         );
       state.document(id, {
         mode,
@@ -435,6 +544,21 @@ export function useWorkspace() {
     }
   }
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const target = params.get('book');
+    if (target && /^[\w-]{1,100}$/.test(target)) {
+      const render = params.get('render') || undefined;
+      const focus = params.get('index');
+      void openDocument(
+        target,
+        render,
+        undefined,
+        true,
+        focus && /^\d+$/.test(focus) ? Number(focus) : undefined,
+      );
+      window.history.replaceState(null, '', window.location.pathname);
+      return;
+    }
     const id = usePreferences.getState().lastDocumentId;
     if (id) void openDocument(id, usePreferences.getState().documents[id]?.keptId);
   }, []);
@@ -463,9 +587,9 @@ export function useWorkspace() {
       } catch (error) {
         if (!stopped) setError(message(error));
       }
-      if (!stopped) timer = setTimeout(poll, 650);
+      if (!stopped) timer = setTimeout(poll, 350);
     };
-    timer = setTimeout(poll, 350);
+    timer = setTimeout(poll, 140);
     return () => {
       stopped = true;
       clearTimeout(timer);
@@ -507,9 +631,13 @@ export function useWorkspace() {
       const mode =
         document.format === 'pdf'
           ? 'book'
-          : state.explicitMode || (document.format === 'epub' ? 'book' : 'classic');
+          : state.explicitMode || (document.format === 'txt' ? 'classic' : 'book');
       const bookSettings = {
         ...state.settings.book,
+        studio:
+          document.format === 'pdf'
+            ? defaultSettings().studio
+            : { ...state.settings.book.studio, targetSheets: 0 },
         ...(document.format === 'pdf'
           ? {
               printFormat: 'folded-sheet' as const,
@@ -518,6 +646,7 @@ export function useWorkspace() {
               pdf: defaultSettings('book').pdf,
             }
           : {}),
+        selectedSections: initialSections(document),
         rich: newRichFeatures(),
         imageOutput: { mode: 'laser' as const, strength: 'gentle' as const },
         imageOutputOverrides: {},
@@ -576,6 +705,7 @@ export function useWorkspace() {
       setKept(undefined);
       exportNext.current = undefined;
       prefs.patch({ explicitMode: imported.mode, sidebarTab: 'layout' });
+      remember();
       prefs.edit(doc.id, imported);
       prefs.document(doc.id, { mode: imported.mode, keptId: undefined });
       await apply(doc, imported, metadata);
@@ -711,8 +841,23 @@ export function useWorkspace() {
     }
   }
   const edit = (value: Partial<RenderSettings>) => {
+    if (!doc || kept) return;
     const next = settingsSchema.safeParse({ ...draft, ...value });
-    if (doc && next.success) prefs.edit(doc.id, next.data);
+    if (!next.success) {
+      setError(next.error.issues[0].message);
+      return;
+    }
+    if (equal(next.data, draft)) return;
+    remember();
+    prefs.edit(doc.id, next.data);
+  };
+  const editMetadata = (next: Metadata, field?: string) => {
+    if (!doc || kept || equal(next, metadata)) return;
+    remember();
+    prefs.document(doc.id, {
+      metadata: next,
+      manualFields: field ? [...new Set([...(docPrefs?.manualFields || []), field])] : docPrefs?.manualFields,
+    });
   };
   const switchMode = (mode: Mode) => {
     if (doc?.format === 'pdf') return;
@@ -800,18 +945,26 @@ export function useWorkspace() {
   const returnCurrent = () => {
     output.cancel();
     setKept(undefined);
-    if (doc) prefs.document(doc.id, { keptId: undefined });
+    if (doc) {
+      prefs.document(doc.id, { keptId: undefined });
+      if (!previews[docPrefs?.mode || 'book']) void openDocument(doc.id, undefined, docPrefs?.mode, true);
+    }
   };
   const useKeptSettings = () => {
     if (!doc || !kept) return;
     const snapshot = kept;
-    returnCurrent();
+    output.cancel();
+    setKept(undefined);
+    // With an imported proof there may be no previous working PDF. Keep it
+    // visible as a draft until Apply explicitly adopts it.
+    if (!previews[snapshot.settings.mode]) setPreviews((p) => ({ ...p, [snapshot.settings.mode]: snapshot }));
     prefs.edit(doc.id, settingsSchema.parse(snapshot.settings));
-    prefs.document(doc.id, { metadata: snapshot.metadata, mode: snapshot.settings.mode });
+    prefs.document(doc.id, { keptId: undefined, metadata: snapshot.metadata, mode: snapshot.settings.mode });
     prefs.patch({ sidebarTab: 'layout' });
   };
   const revert = () => {
     if (!doc || !currentPreview) return;
+    remember();
     prefs.edit(doc.id, settingsSchema.parse(currentPreview.settings));
     prefs.document(doc.id, { metadata: currentPreview.metadata });
     setError('');
@@ -860,6 +1013,10 @@ export function useWorkspace() {
     kept,
     cell,
     draft,
+    arranged,
+    editMetadata,
+    undo: past.length ? () => moveHistory(false) : undefined,
+    redo: future.length ? () => moveHistory(true) : undefined,
     metadata,
     dirty,
     updateAvailable,
@@ -872,6 +1029,8 @@ export function useWorkspace() {
     applyError,
     applySuccessSerial,
     imageEntries,
+    allImageEntries,
+    imageLookup,
     jump,
     goTo,
     onReading,

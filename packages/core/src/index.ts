@@ -1,6 +1,11 @@
 export { bookletGeometry, imposeBooklet, type BookletPlacement } from './booklet.ts';
 export { pdfSheetLayout } from './pdf-layout.ts';
 import { z } from 'zod';
+import { studioSchema, type Composition } from './studio.ts';
+export * from './studio.ts';
+export * from './layouts.ts';
+export * from './proof.ts';
+export * from './workshop.ts';
 import { imageOutputSchema } from './image-output.ts';
 export {
   imageOutputModes,
@@ -31,7 +36,14 @@ export const fonts = [
   ['dejavu-serif', 'DejaVu Serif'],
   ['dejavu-sans-mono', 'DejaVu Sans Mono'],
 ] as const;
+export const richFonts = [
+  ...fonts,
+  ['plex-condensed', 'IBM Plex Sans Condensed'],
+  ['literata', 'Literata'],
+] as const;
 export const fontStacks: Record<string, string> = {
+  'plex-condensed': '"IBM Plex Sans Condensed", Arial, sans-serif',
+  literata: 'Literata, "Times New Roman", serif',
   arial: 'Arial, Arimo, sans-serif',
   'times-new-roman': '"Times New Roman", Tinos, serif',
   'courier-new': '"Courier New", Cousine, monospace',
@@ -42,9 +54,10 @@ export const fontStacks: Record<string, string> = {
 export const settingsSchema = z
   .object({
     version: z.literal(1).default(1),
+    studio: studioSchema.default(() => studioSchema.parse({})),
     rich: richFeaturesSchema.default(() => richFeaturesSchema.parse({})),
     mode: z.enum(['classic', 'book']).default('book'),
-    fontFamily: z.enum(fonts.map((f) => f[0]) as [string, ...string[]]).default('arial'),
+    fontFamily: z.enum(richFonts.map((f) => f[0]) as [string, ...string[]]).default('arial'),
     fontSizePx: z.number().min(4).max(12).default(6),
     borderStyle: z.enum(['dashed', 'solid', 'dotted', 'none']).default('solid'),
     foldGaps: z.boolean().default(true),
@@ -159,6 +172,14 @@ export const settingsSchema = z
       .default([]),
   })
   .superRefine((s, ctx) => {
+    if (s.mode === 'classic' && !fonts.some(([id]) => id === s.fontFamily))
+      ctx.addIssue({ code: 'custom', message: 'This typeface requires Rich mode.', path: ['fontFamily'] });
+    if (s.mode === 'book' && s.studio.targetSheets && s.studio.minFontSizePx > s.fontSizePx)
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Minimum text size exceeds the maximum.',
+        path: ['studio', 'minFontSizePx'],
+      });
     if (
       s.mode === 'classic' &&
       (!Number.isInteger(s.fontSizePx) || s.fontSizePx > 10 || s.borderStyle === 'none')
@@ -169,7 +190,10 @@ export const settingsSchema = z
       });
     }
   })
-  .transform((s) => (s.mode === 'classic' ? { ...s, printFormat: 'folded-sheet' as const } : s));
+  .transform((s) => {
+    if (s.mode === 'classic') return { ...s, printFormat: 'folded-sheet' as const };
+    return s.studio.columns === 4 && s.studio.rows === 4 ? s : { ...s, readingOrder: 'rows' as const };
+  });
 export type RenderSettings = z.infer<typeof settingsSchema>;
 export type ImageRotation = 0 | 90 | 180 | 270;
 export const imageRotationOptions: readonly (readonly [string, string])[] = [
@@ -307,6 +331,8 @@ export interface PublisherFont {
   mediaType: string;
 }
 export interface Asset {
+  width?: number;
+  height?: number;
   id: string;
   path: string;
   mediaType: string;
@@ -362,12 +388,14 @@ export interface BookDocument {
   >;
 }
 export interface CellMap {
+  /** Fraction of the available flow height used, measured after justification. */
+  fill?: number;
   positionHeader?: { x: number; y: number; width: number; height: number };
   positionLabel?: string;
   sheetHeader?: { x: number; y: number; width: number; height: number };
   sheetLabel?: string;
   index: number;
-  /** Zero-based physical position on the printed 4 × 4 side. */
+  /** Zero-based physical position on the printed side. */
   slot?: number;
   page: number;
   x: number;
@@ -453,6 +481,7 @@ export interface BookletResult {
   };
 }
 export interface RenderResult {
+  composition?: Composition;
   booklet?: BookletResult;
   destinations?: Record<string, { page: number; x: number; y: number; cell: number }>;
   navigation?: { title: string; blockId: string; depth: number }[];
@@ -460,7 +489,15 @@ export interface RenderResult {
   pages: number;
   sheets: number;
   cells: CellMap[];
-  imageRegions?: { blockId?: string; page: number; x: number; y: number; width: number; height: number }[];
+  imageRegions?: {
+    blockId?: string;
+    page: number;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    ppi?: number;
+  }[];
   wordCount: number;
   fingerprint: Record<string, string>;
   timings: Record<string, number>;
@@ -475,6 +512,8 @@ export interface RenderResult {
   diagnostics: Diagnostic[];
 }
 export interface RenderJob {
+  /** Isolated agent proof. Do not replace the editor's latest saved layout. */
+  proofOnly?: boolean;
   version: 1;
   id: string;
   documentId: string;
@@ -501,6 +540,25 @@ export interface RenderProgress {
   total: number;
   unit: 'percent' | 'blocks';
   sides?: number;
+}
+/** The interactive editor uses positions, not copies of every word in the
+ * printed PDF. Keep full maps in storage and the original render API. */
+export function editorJob(job: RenderJob): RenderJob {
+  if (!job.result) return job;
+  const compact = (cells: CellMap[]) =>
+    cells.map(({ text, printedText, ...cell }) => ({ ...cell, text: '' }));
+  const { navigation, destinations, cells, booklet, ...result } = job.result;
+  return {
+    ...job,
+    result: {
+      ...result,
+      cells: compact(cells),
+      booklet: booklet && {
+        ...booklet,
+        reading: { ...booklet.reading, destinations: undefined, cells: compact(booklet.reading.cells) },
+      },
+    },
+  };
 }
 export type LibraryRender = Pick<
   RenderJob,

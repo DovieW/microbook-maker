@@ -1,17 +1,17 @@
 services:
   microbook-maker:
-    image: ${MICROBOOK_IMAGE:-microbook-maker:local}
+    image: ${MICROBOOK_IMAGE:-microbook-maker:latest}
     build:
       context: .
       target: runtime
     ports:
-      - "7777:7777"
+      - "127.0.0.1:7777:7777"
     volumes:
       - mbm-generated:/app/be/generated
       - mbm-uploads:/app/be/uploads
     init: true
     restart: unless-stopped
-    stop_grace_period: 10s
+    stop_grace_period: 30s
 
 volumes:
   mbm-generated:

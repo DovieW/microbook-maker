@@ -190,6 +190,7 @@ export async function render(
     return [
       {
         blockId: img.closest<HTMLElement>('.image-group')?.dataset.block,
+        ppi: img.dataset.vector || !rect.width ? undefined : Math.round((96 * img.naturalWidth) / rect.width),
         page: pages.indexOf(page),
         x: (rect.x - bounds.x) * 0.75,
         y: (rect.y - bounds.y) * 0.75,

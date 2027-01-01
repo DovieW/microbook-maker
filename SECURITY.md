@@ -1,7 +1,9 @@
 # Security and deployment scope
 
-MicroBook 2 is currently a personal/self-hosted application. Its Library is shared by everyone who can access the installation. It has no accounts or visitor isolation. Keep it on a trusted network or behind an authenticated access proxy; do not expose it as an anonymous public upload service.
+A self-hosted installation is one private library. Everyone who can reach the server has the same access to originals, metadata, generated PDFs, layouts, feedback and the editing API. The app has no built-in accounts. The supplied Compose files bind to loopback.
 
-Do not attach private books, PDFs, credentials or storage archives to public issues. Report vulnerabilities using GitHub's private vulnerability reporting feature if available; otherwise request a private contact route without publishing exploit details or private data.
+For remote access, put **every route** behind an authenticated HTTPS proxy. Block direct access to the backend port. Preserve the public Host and browser Origin. Enforce CSRF protection at a cookie-based proxy. The app also rejects mismatched browser origins on API writes. Non-browser clients can send requests without browser headers, so origin checks alone cannot control access.
 
-Public hosting requires separate ownership checks, expiry, resource limits and process isolation. See [the hosting design](docs/PUBLIC_HOSTING.md).
+Keep source files, API credentials, PDFs, feedback and storage archives out of public issues. Use GitHub private vulnerability reporting if available. Otherwise request a private contact route without publishing exploit details or private data.
+
+The [hosted edition](docs/PUBLIC_HOSTING.md) uses browser-local storage and a separate PDF service. Never expose the self-hosted library as a public upload service.

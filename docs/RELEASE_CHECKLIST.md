@@ -1,17 +1,16 @@
 # Release checklist
 
-## Before tagging
+## Code and source release
 
-- Update the root and workspace versions, lockfile, hosted health version, release Compose image, and version references in the deployment guide. Summarize user-visible changes in [release notes](../RELEASE_NOTES.md).
-- Run the [verification suite](VERIFICATION.md). When the sample changes, verify its text coverage, geometry, fonts, and download, then update its settings and attribution alongside the PDF.
-- Check an upgrade on copied library storage when changing import, persistence, or migration code. Verify existing sources, saved PDFs, kept versions, and imports.
-- Check one physical duplex sheet after a print-layout change. Verify orientation, legibility, margins, and the expected folds or cuts.
+- Match the root and workspace versions and lockfile. Review the [changelog](../CHANGELOG.md), [release notes](../RELEASE_NOTES.md), links and public examples.
+- Run [the local checks](VERIFICATION.md). Include the frozen Basic fixtures, Rich text extraction, actual PDF geometry, browser tests and local hosted workflow. Test a copy of an older synthetic library across a restart.
+- Review the exact staged changes and scan for private data. Use public-domain or synthetic fixtures. Keep books, credentials, local reports and user-specific deployment details out of the repository.
+- Push the signed commit to the default branch, check its revision, then publish a matching signed version tag and GitHub release. Document any untested platforms or physical checks.
 
-## Publication and deployment
+## Optional rollout
 
-- Push the version tag that matches the package version. The [release workflow](../.github/workflows/docker-build.yml) runs the full verification suite and tests the Linux x86-64 and ARM64 runtime images on native runners before publishing the combined image and GitHub release assets.
-- Confirm the release assets and published Docker architectures. Track the completed checks in [GitHub Actions](https://github.com/DovieW/microbook-maker/actions).
-- Treat a push to `master` as a potential hosted deployment. The [Cloudflare workflow](../.github/workflows/cloudflare.yml) listens for successful verification of pushes to the default branch. See the [hosting guide](PUBLIC_HOSTING.md) for credentials and dry-run instructions.
-- Before a self-hosted upgrade, record the current image digest and take backups of both persistent volumes. After deployment, check health, import, Apply, download, and History. Use the existing mounts and port. Follow the [deployment and rollback guide](../DEPLOYMENT.md).
+Publishing a release does not deploy anything. The [container](../.github/workflows/docker-build.yml), [verification](../.github/workflows/check.yml) and [hosted](../.github/workflows/cloudflare.yml) workflows are available on demand.
 
-Use synthetic or public-domain fixtures in the repo. Keep credentials, private test files, and local verification reports outside tracked files.
+- Build from the verified revision. Check each architecture you intend to distribute with `node tools/verify-runtime.mjs IMAGE amd64` or `arm64`. Record the image identity and test on isolated storage.
+- Before a self-hosted switch, follow [backup, access and rollback steps](../DEPLOYMENT.md). Verify health, History, import, Apply and download through the protected entry point.
+- Test a physical duplex sheet at actual size before a large run. Check direction, print margins, readability, creases and any cuts or signature order.

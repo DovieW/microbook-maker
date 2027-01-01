@@ -3,7 +3,18 @@ import { PdfControls } from './PdfControls';
 import { version } from '../../../package.json';
 import { useRef } from 'react';
 import { Download, RotateCcw, Upload } from 'lucide-react';
-import { defaultSettings, fonts, modeLabels, settingsSchema, type RenderSettings } from '@microbook/core';
+import { LayoutLibrary, UndoControls } from './LayoutLibrary';
+import { StudioControls } from './StudioControls';
+import { ArtworkGallery } from './ArtworkGallery';
+import {
+  defaultSettings,
+  newBookSettings,
+  richFonts,
+  fonts,
+  modeLabels,
+  settingsSchema,
+  type RenderSettings,
+} from '@microbook/core';
 import { Dropdown } from './ui';
 import { HeadingDetection } from './HeadingDetection';
 import { RichFeatures } from './RichFeatures';
@@ -17,6 +28,7 @@ export function LayoutControls({ w }: { w: Workspace }) {
   const pdf = w.doc?.format === 'pdf';
   const rich = s.mode === 'book';
   const booklet = rich && s.printFormat === 'booklet';
+  const fitting = rich && !pdf && !!s.studio.targetSheets;
   const number = (
     key: keyof RenderSettings,
     label: string,
@@ -26,7 +38,7 @@ export function LayoutControls({ w }: { w: Workspace }) {
     step: number,
   ) => (
     <label className="field" key={key}>
-      <span>{key === 'fontSizePx' ? 'Text size' : label}</span>
+      <span>{key === 'fontSizePx' ? (fitting ? 'Maximum size' : 'Text size') : label}</span>
       <span className="unit-input">
         <NumberInput
           aria-label={label}
@@ -43,7 +55,11 @@ export function LayoutControls({ w }: { w: Workspace }) {
   const check = (key: keyof RenderSettings, label: string) => (
     <label className="check-field" key={key}>
       <span>{key === 'fontSizePx' ? 'Text size' : label}</span>
-      <input type="checkbox" checked={!!s[key]} onChange={(e) => w.edit({ [key]: e.target.checked })} />
+      <input
+        type="checkbox"
+        checked={key === 'fillImageSpace' ? (s.fillImageSpace ?? true) : !!s[key]}
+        onChange={(e) => w.edit({ [key]: e.target.checked })}
+      />
     </label>
   );
   const notes = w.preview?.result?.diagnostics.length
@@ -82,6 +98,12 @@ export function LayoutControls({ w }: { w: Workspace }) {
         ))}
       </div>
       {pdf && <small className="pdf-mode-label">PDF pages</small>}
+      {!w.kept && ((rich && !pdf) || w.undo || w.redo) && (
+        <div className="studio-toolbar">
+          {rich && !pdf && <LayoutLibrary w={w} s={s} />}
+          <UndoControls w={w} />
+        </div>
+      )}
       <fieldset disabled={!!w.kept}>
         {rich && (
           <label className="field print-format-field">
@@ -97,6 +119,7 @@ export function LayoutControls({ w }: { w: Workspace }) {
             />
           </label>
         )}
+        {rich && !pdf && !booklet && <StudioControls w={w} s={s} group="grid" />}
         {booklet && (
           <div className="booklet-settings">
             {(['pageWidth', 'pageHeight', 'piecesPerSignature'] as const).map((key) => (
@@ -185,11 +208,19 @@ export function LayoutControls({ w }: { w: Workspace }) {
               <Dropdown
                 label="Print font"
                 value={s.fontFamily}
-                options={fonts}
+                options={rich ? richFonts : fonts}
                 onChange={(fontFamily) => w.edit({ fontFamily })}
               />
             </label>
-            {number('fontSizePx', 'Text size in CSS pixels', 'px', 4, rich ? 12 : 10, rich ? 0.25 : 1)}
+            {number(
+              'fontSizePx',
+              'Text size in CSS pixels',
+              'px',
+              fitting ? s.studio.minFontSizePx : 4,
+              rich ? 12 : 10,
+              rich ? 0.25 : 1,
+            )}
+            {rich && <StudioControls w={w} s={s} group="fit" />}
           </>
         )}
         {!booklet && (
@@ -208,23 +239,25 @@ export function LayoutControls({ w }: { w: Workspace }) {
                 }
               />
             </label>
-            <label className="field">
-              <span>Reading order</span>
-              <Dropdown
-                label="Reading order"
-                value={s.readingOrder}
-                options={[
-                  ['rows', 'Across rows'],
-                  ['quadrants', 'By quadrant'],
-                ]}
-                onChange={(readingOrder) =>
-                  w.edit({
-                    readingOrder: readingOrder as RenderSettings['readingOrder'],
-                    foldGapEveryRow: readingOrder === 'rows',
-                  })
-                }
-              />
-            </label>
+            {(!rich || pdf || s.studio.columns * s.studio.rows === 16) && (
+              <label className="field">
+                <span>Reading order</span>
+                <Dropdown
+                  label="Reading order"
+                  value={s.readingOrder}
+                  options={[
+                    ['rows', 'Across rows'],
+                    ['quadrants', 'By quadrant'],
+                  ]}
+                  onChange={(readingOrder) =>
+                    w.edit({
+                      readingOrder: readingOrder as RenderSettings['readingOrder'],
+                      foldGapEveryRow: readingOrder === 'rows',
+                    })
+                  }
+                />
+              </label>
+            )}
             {check('foldGaps', 'Space at folds')}
             {s.foldGaps && <>{number('foldGapMm', 'Fold gap size', 'mm', 0.5, 6, 0.25)}</>}
           </>
@@ -233,10 +266,27 @@ export function LayoutControls({ w }: { w: Workspace }) {
           <>
             {!booklet && check('positionHeaders', 'Position headers')}
             {number('lineHeight', 'Line height', '×', 0.5, 1.6, 0.05)}
+            {!booklet && (
+              <details>
+                <summary>Margins &amp; folds</summary>
+                {number('marginMm', 'Page margins', 'mm', 0, 12, 0.5)}
+                <StudioControls w={w} s={s} group="spacing" />
+              </details>
+            )}
+            {!!w.allImageEntries.length && (
+              <details>
+                <summary>Images</summary>
+                <ArtworkGallery w={w} />
+                <StudioControls w={w} s={s} group="images" />
+                {check('fillImageSpace', 'Fill unused image space with text')}
+                {check('includeImages', 'Include images')}
+              </details>
+            )}
             <RichFeatures w={w} group="navigation" />
             <RichFeatures w={w} group="references" />
             <details>
               <summary>Paragraphs</summary>
+              <StudioControls w={w} s={s} group="type" />
               <label className="field">
                 <span>Treatment</span>
                 <Dropdown
@@ -259,6 +309,7 @@ export function LayoutControls({ w }: { w: Workspace }) {
             </details>
             <details>
               <summary>Headings</summary>
+              <StudioControls w={w} s={s} group="headings" />
               {(['chapter', 'part'] as const).map((kind) => (
                 <div className="heading-group" key={kind}>
                   <label className="field">
@@ -305,15 +356,7 @@ export function LayoutControls({ w }: { w: Workspace }) {
               <MetadataEditor
                 metadata={w.metadata}
                 manualFields={w.docPrefs?.manualFields || []}
-                onChange={(metadata, field) =>
-                  w.doc &&
-                  w.prefs.document(w.doc.id, {
-                    metadata,
-                    manualFields: field
-                      ? [...new Set([...(w.docPrefs?.manualFields || []), field])]
-                      : w.docPrefs?.manualFields,
-                  })
-                }
+                onChange={w.editMetadata}
               />
             )}
           </details>
@@ -346,7 +389,6 @@ export function LayoutControls({ w }: { w: Workspace }) {
                   onChange={(e) => w.edit({ rich: { ...s.rich, contentsWrap: e.target.checked } })}
                 />
               </label>
-              {!booklet && number('marginMm', 'Page margins', 'mm', 0, 12, 0.5)}
               {check('sourcePageNumbers', 'Source page numbers')}
               <label className="field">
                 <span>Opening image order</span>
@@ -405,7 +447,7 @@ export function LayoutControls({ w }: { w: Workspace }) {
           </div>
           <button
             className="full-button"
-            onClick={() => w.doc && w.prefs.edit(w.doc.id, defaultSettings(w.mode))}
+            onClick={() => w.edit(rich && !pdf ? newBookSettings(w.doc) : defaultSettings(w.mode))}
           >
             <RotateCcw size={14} />
             Reset {pdf ? 'PDF' : modeLabels[w.mode]} settings
@@ -413,7 +455,7 @@ export function LayoutControls({ w }: { w: Workspace }) {
           <small>
             {pdf
               ? 'Letter · PDF pages fit without cropping'
-              : `${s.fontSizePx} px = ${s.fontSizePx * 0.75} pt · Letter · 4 × 4`}
+              : `${s.fontSizePx} px = ${s.fontSizePx * 0.75} pt · Letter · ${booklet ? 'Booklet' : rich ? s.studio.columns + ' × ' + s.studio.rows : '4 × 4'}`}
           </small>
           {groups.length > 0 && (
             <details>

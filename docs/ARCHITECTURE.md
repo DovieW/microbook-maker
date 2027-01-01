@@ -22,21 +22,27 @@ Classic continues to receive original TXT/Markdown bytes. EPUB in Classic is new
 
 Horizontal alignment now runs unconditionally after pagination (`justifyAllCells: true` at runtime). The legacy finishing pass could skip whole cells because of token-span counts, markup, text-density heuristics, or its processing budget. Pagination records whether a word continues into the next cell. For those cells, the trailing inline flow receives `text-align-last: justify` in a block wrapper, keeping earlier forced breaks and headings naturally aligned. True text endings retain natural alignment. The pass preserves wrapping rules, headers, text allocation, line positions, and physical geometry. The optional vertical finishing pass retains its historical budget. Tests can omit `justifyAllCells` to reproduce the original output; original baseline PDFs remain unchanged.
 
-## Book pagination
+## Rich pagination
 
-Whole blocks are placed first. For a crossing block, cached Pretext measurements predict the boundary, then bounded Chromium measurements find a fitting source range. DOM ranges preserve inline marks across fragments; grapheme splitting handles long unbreakable tokens. Headings are left aligned and keep at least the following line with them. Ordinary paragraphs are continuous by default; intentional alignment, quotations and forced line breaks remain distinct. New-line and marker treatments remain selectable.
+`packages/core/src/studio.ts` computes physical geometry in CSS pixels from a portrait Letter sheet of 816 × 1056 px. Each edge gets its own inset. Overlaid SVG fold marks never take up content space. The grid ranges from two to four rows and columns. Quadrant reading uses a 4 × 4 grid. [Bound booklets](BOUND_BOOKLET.md) use sequential reading pages, then impose the same pages into duplex signatures. PDF inputs use the fixed-page compositor.
 
-Major Book headings use bold italic Tinos/Times serif lettering with a fine rule. Numbered chapter, part and book headings separate the small label from the title, preserving every source character and inline mark. This adds deliberate emphasis to the printed book; it does not change the navy application interface or Classic rendering. The existing heading-scale setting controls the typography's size.
+`layouts.ts` holds new-book defaults, presets, portable settings and image recommendations. Automatic choices expand for layout without replacing the user's per-image settings. `rich-content.ts` resolves sections, figures, notes, contents and link targets before layout. `proof.ts` interprets the result for Print check and the API.
 
-Full-size color illustrations stay in reading order. Page labels move with their following content, including space reserved inside image groups, so a label cannot leave an otherwise empty cell before a full-height image. The generated title/info panel joins the first text cell after any leading artwork. Its sheet count is populated from final pagination without changing its reserved geometry; word count, reading time, author, year, and CSS pixel size are included. An independent PDF-text audit checks the panel against actual PDF page counts.
+Cached Pretext measurements predict where a block will break. Chromium then measures candidate DOM ranges in the selected font. The compositor can split unbreakable tokens at grapheme boundaries. Heading clearance is configurable. The default is one line. Continuous, new-line, marker and spaced treatments preserve paragraph boundaries in source mappings.
+
+The built-in heading design separates a chapter or part label from the title. Users can select body type for headings or use validated embedded publisher faces. Supplementary symbols can use an embedded monochrome emoji face.
+
+The compositor reserves the physical rectangle for a large illustration before resuming at the text cursor. It can use earlier slots for text while holding a new heading behind its preceding pictures. `balance.ts` shares nearby paragraphs between cells around a spread and updates the source ranges before links and position headers are resolved. Source-order mode opts out. The final pass populates title and progress fields.
 
 The compositor applies native paragraph justification in a separately measured final pass, leaves final paragraph lines naturally aligned, and checks final bounds and complete character consumption. The verification runner additionally extracts actual PDF text with Poppler and compares it independently with the selected model. Full-book tests also compare imported text with an independent Python EPUB-spine extraction.
 
-Cache keys include original-source hash, metadata snapshot, effective settings, Chromium version, font hashes, renderer sources, and lockfile. Results are scoped to their owning Library document. A result is reused only for an identical key. No fitting target or automatic font-size adjustment exists.
+Full cache keys include the original source, metadata, effective settings, Chromium version, font hashes, renderer sources and lockfile. A worker may reuse the last mounted folded layout for a change to fixed-height title fields, date or guide marks. It regenerates the actual PDF. Changing byline presence, body settings, book or content requires pagination.
+
+The optional sheet target probes the maximum size first and searches quarter-pixel sizes. Trials may stop once the budget is exceeded. An impossible target retains a complete layout at the lower bound. The current winning DOM can be restored without paginating the same size twice. The result records the trial history, pass count and effective type size.
 
 ## Apply and browser state
 
-The 48px header, left sidebar and 40px bottom bar frame a continuous PDF viewer. Layout, Contents, Images and Books share one sidebar and one Apply action. Desktop width/collapse preferences are remembered; mobile starts with a closed full-screen drawer. Rich-only tabs and settings stay hidden in Basic. Source image and chapter jumps use the displayed PDF's source map, never predicted page numbers.
+The desktop sidebar combines Layout, Content, History and a common Apply action. Draft undo and redo keep up to 40 changes per active document, revision and mode. The current preview stays visible while applying or viewing a draft. The client uses compact editor responses and fetches active renders separately from History. The hosted edition caches compact History rows in IndexedDB with a one-time backfill of existing records.
 
 Preference version 5 retains prior per-document drafts, render IDs, image choices and source locations while discarding Cell/Sheet view choice. It adds sidebar state, per-mode PDF-coordinate reading positions, per-document search and the last opened kept version. Original source bytes remain on the server.
 
@@ -59,6 +65,10 @@ Kept versions (`saved: true`, optional `savedLabel` and `savedAt`) and the lates
 The legacy reader recognizes flat `METADATA_<id>.json` records, preserves original source/PDF bytes and metadata, and presents them in the new Library. It leaves existing files in place during migration. Removing a historical item removes its artifacts and writes a tombstone to prevent resurrection. Historical PDF coverage was not measured by the old renderer and is labelled accordingly.
 
 ## API
+
+Use [the versioned API](AGENT_API.md) for scripts and agents. Its isolated proofs leave the applied preview alone unless explicitly adopted. `uploads/.studio/records.json` holds reusable layouts, local feedback and retry receipts. Persist the entire uploads directory. This data belongs to one trusted library. Private access and one writer per library are assumed.
+
+The editor also uses these compatibility routes.
 
 | Method and route | Behavior |
 | --- | --- |

@@ -2,6 +2,7 @@ import { inspectPdf } from './pdf.ts';
 import { createHash, isUtf8, path, fs, readArchive } from './import-platform.ts';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import MarkdownIt from 'markdown-it';
+import footnotes from 'markdown-it-footnote';
 import { readPublisherFonts } from './publisher-fonts.ts';
 import { imageDimensions } from './images.ts';
 import { epubStyles } from './epub-styles.ts';
@@ -19,7 +20,21 @@ import {
 import { IMPORT_LIMITS } from './import-limits.ts';
 export { IMPORT_LIMITS } from './import-limits.ts';
 export const IMPORT_REVISION = 5;
-const md = new MarkdownIt({ html: false, linkify: false, xhtmlOut: true });
+// The plugin's declarations target the CommonJS copy of the MarkdownIt types.
+const md = new MarkdownIt({ html: false, linkify: false, xhtmlOut: true }).use(
+  footnotes as unknown as (parser: MarkdownIt) => void,
+);
+// Map Markdown footnotes to the same semantic structure as the EPUB importer.
+// Do not render HTML navigation, a rule or a duplicate heading into the source.
+md.renderer.rules.footnote_block_open = () => '<ol>\n';
+md.renderer.rules.footnote_block_close = () => '</ol>\n';
+md.renderer.rules.footnote_open = (tokens, i) =>
+  '<li role="doc-endnote" id="fn' + (tokens[i].meta.id + 1) + '">';
+md.renderer.rules.footnote_anchor = () => '';
+md.renderer.rules.footnote_ref = (tokens, i) => {
+  const number = tokens[i].meta.id + 1;
+  return '<sup><a role="doc-noteref" href="#fn' + number + '">[' + number + ']</a></sup>';
+};
 type XmlNode = any;
 const name = (n: XmlNode): string => (n.localName || n.nodeName || '').toLowerCase();
 const children = (n: XmlNode): XmlNode[] => Array.from(n.childNodes ?? []);
@@ -299,7 +314,8 @@ export async function importDocument(
       spine = [{ path: 'document.xhtml', title: doc.metadata.title }];
     }
     // Notes can live outside the spine. Read only referenced targets from those files.
-    const ancillary = new Map<string, Set<string>>();
+    const noteTargets = new Map<string, Set<string>>();
+    const inSpine = new Set(spine.map((item) => item.path));
     for (const item of spine) {
       const source = xml(files.get(item.path)!.toString('utf8'), item.path);
       for (const link of elements(source, 'a')) {
@@ -313,17 +329,16 @@ export async function importDocument(
             warn('note-missing', `Note target is missing: ${href}`, item.path);
             continue;
           }
-          if (!spine.some((s) => s.path === targetPath)) {
-            const targets = ancillary.get(targetPath) || new Set<string>();
-            targets.add(targetId);
-            ancillary.set(targetPath, targets);
-          }
+          const targets = noteTargets.get(targetPath) || new Set<string>();
+          targets.add(targetId);
+          noteTargets.set(targetPath, targets);
         } catch {
           warn('note-missing', `Note target is unsupported: ${href}`, item.path);
         }
       }
     }
-    for (const [resource, targets] of ancillary) spine.push({ path: resource, title: 'Notes', targets });
+    for (const [resource, targets] of noteTargets)
+      if (!inSpine.has(resource)) spine.push({ path: resource, title: 'Notes', targets });
     const assetByPath = new Map<string, string>();
     const notes: Block[] = [];
     if (packageCover && files.has(packageCover.path)) {
@@ -345,7 +360,7 @@ export async function importDocument(
         if (
           ['image/png', 'image/jpeg', 'image/gif', 'image/svg+xml', 'image/webp'].includes(packageCover.type)
         ) {
-          imageDimensions(bytes, packageCover.type);
+          const dimensions = imageDimensions(bytes, packageCover.type);
           const assetId = `a${doc.assets.length + 1}`;
           const extension =
             path.extname(packageCover.path).toLowerCase() ||
@@ -361,6 +376,7 @@ export async function importDocument(
           await fs.mkdir(path.join(directory, 'assets'), { recursive: true });
           await fs.writeFile(path.join(directory, 'assets', assetId + extension), bytes);
           doc.assets.push({
+            ...dimensions,
             id: assetId,
             path: `assets/${assetId}${extension}`,
             mediaType: packageCover.type,
@@ -430,8 +446,13 @@ export async function importDocument(
                     : name(p) === 'blockquote'
                       ? 'quote'
                       : undefined;
-          if (roles.some((r) => ['footnote', 'endnote'].includes(r)))
-            noteKey = item.path + '#' + attr(p, 'id');
+          const id = attr(p, 'id');
+          if (
+            id &&
+            !noteKey &&
+            (roles.some((r) => ['footnote', 'endnote'].includes(r)) || noteTargets.get(item.path)?.has(id))
+          )
+            noteKey = item.path + '#' + id;
           if (name(p) === 'a' && attr(p, 'href')) linkedHref = attr(p, 'href');
         }
         // Descendant anchors belong to this block without adding or renumbering blocks.
@@ -521,6 +542,11 @@ export async function importDocument(
         if (['script', 'style', 'noscript'].includes(tag)) return [];
         if (tag === 'br') return [{ text: '\n', marks: [...marks, 'break'], href }];
         const next = [...marks];
+        if (
+          tag === 'a' &&
+          (attr(node, 'epub:type').split(/\s+/).includes('noteref') || attr(node, 'role') === 'doc-noteref')
+        )
+          next.push('noteref');
         const styles = style(node);
         if (['b', 'strong'].includes(tag) || /font-weight\s*:\s*(bold|[7-9]00)/i.test(styles))
           next.push('strong');
@@ -578,8 +604,9 @@ export async function importDocument(
           )
         )
           throw new Error(`Unsafe SVG image: ${raw}`);
+        let dimensions;
         try {
-          imageDimensions(bytes, type);
+          dimensions = imageDimensions(bytes, type);
         } catch (error) {
           throw new Error(`${(error as Error).message}: ${raw}`);
         }
@@ -590,6 +617,7 @@ export async function importDocument(
           await fs.mkdir(path.join(directory, 'assets'), { recursive: true });
           await fs.writeFile(path.join(directory, 'assets', filename), bytes);
           doc.assets.push({
+            ...dimensions,
             id: assetId,
             path: `assets/${filename}`,
             mediaType: type,
@@ -698,7 +726,9 @@ export async function importDocument(
         const isNote =
           note ||
           /(^|\s)(footnote|endnote)(\s|$)/.test(attr(node, 'epub:type')) ||
-          attr(node, 'role') === 'doc-footnote';
+          ['doc-footnote', 'doc-endnote'].includes(attr(node, 'role')) ||
+          (['li', 'p', 'aside', 'dd'].includes(tag) &&
+            noteTargets.get(item.path)?.has(attr(node, 'id')) === true);
         const before = doc.blocks.length;
         if (attr(node, 'epub:type').split(/\s+/).includes('pagebreak')) {
           const label = attr(node, 'title') || attr(node, 'aria-label') || node.textContent?.trim();
@@ -757,6 +787,24 @@ export async function importDocument(
         ) {
           // Containers with nested blocks must not duplicate descendant text.
           if (children(node).some((c) => ['p', 'div', 'ul', 'ol', 'li', 'blockquote'].includes(name(c)))) {
+            // Tight Markdown lists mix bare labels, styled runs and child lists.
+            // Read the label as a single line, preserving its bullet and emphasis.
+            if (tag === 'li') {
+              let wrapper: XmlNode | undefined;
+              for (const child of children(node)) {
+                if (
+                  ['p', 'div', 'ul', 'ol', 'li', 'blockquote', 'pre', 'table', 'hr'].includes(name(child))
+                ) {
+                  wrapper = undefined;
+                } else if (wrapper || child.nodeType === 1 || child.nodeValue?.trim()) {
+                  if (!wrapper) {
+                    wrapper = source.createElement('p');
+                    node.insertBefore(wrapper, child);
+                  }
+                  wrapper.appendChild(child);
+                }
+              }
+            }
             for (const child of children(node)) await walk(child, isNote);
           } else {
             const inline = inlines(node);
@@ -840,7 +888,11 @@ export async function importDocument(
           }
           const before = doc.blocks.length;
           await walk(node, true);
-          notes.push(...doc.blocks.splice(before).map((b) => ({ ...b, note: true })));
+          notes.push(
+            ...doc.blocks
+              .splice(before)
+              .map((b) => ({ ...b, note: true, noteKey: b.noteKey || item.path + '#' + target })),
+          );
         }
       } else await walk(body);
     }

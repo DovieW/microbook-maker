@@ -15,13 +15,14 @@ import {
 } from '@microbook/core';
 import { imageRotationChanges } from './imageLayoutSettings';
 import { RepeatedImageControls } from './RepeatedImageControls';
+import { StudioControls } from './StudioControls';
 import { ImageOutputControls } from './ImageOutputControls';
 import { ImageRotationControls } from './ImageRotationControls';
 import { ImagePreview, type PreviewImage } from './ImagePreview';
 import { RichFeatures } from './RichFeatures';
 import { ImageTreatmentControls } from './ImageTreatmentControls';
 import { Dropdown } from './ui';
-import { imageLocations, printedLocation } from './imageLocations';
+import { printedLocation } from './imageLocations';
 import { ImageHeadingControls } from './ImageHeadingControls';
 import { ContentRowHeader } from './ContentRow';
 import { ImageContentDialog } from './CustomContentDialogs';
@@ -61,20 +62,20 @@ export function ImagesPane({
   };
   const doc = w.doc!;
   const draft = w.kept ? settingsSchema.parse(w.kept.settings) : w.draft;
-  const images = imageLocations(doc, w.preview?.result, draft);
-  const allowed = imageIds && new Set(imageIds);
-  const activeQuery = suppliedQuery ?? query;
-  const filteredImages = images.filter(
-    ({ block, asset, section }) =>
-      (!allowed || allowed.has(block.id)) &&
-      `${section} ${asset?.alt || ''}`.toLowerCase().includes(activeQuery.toLowerCase()),
-  );
-  const headings = imageLocations(doc, w.preview?.result, draft, true).filter(
-    (i) =>
-      !images.some((e) => e.block.id === i.block.id) &&
-      (!allowed || allowed.has(i.block.id)) &&
-      `${i.section} ${i.asset?.alt || ''}`.toLowerCase().includes(activeQuery.toLowerCase()),
-  );
+  const images = w.imageEntries;
+  const activeQuery = (suppliedQuery ?? query).toLowerCase();
+  const entries = controlsOnly
+    ? []
+    : imageIds
+      ? imageIds.flatMap((id) => w.imageLookup.entries.get(id) ?? [])
+      : w.allImageEntries;
+  const matches = activeQuery
+    ? entries.filter(({ section, asset }) =>
+        (section + ' ' + (asset?.alt || '')).toLowerCase().includes(activeQuery),
+      )
+    : entries;
+  const filteredImages = matches.filter(({ block }) => w.imageLookup.positions.has(block.id));
+  const headings = matches.filter(({ block }) => !w.imageLookup.positions.has(block.id));
   useEffect(() => {
     const node = root.current?.querySelector(
       `[data-image-id="${CSS.escape(w.docPrefs?.selectedImageId || '')}"]`,
@@ -95,7 +96,7 @@ export function ImagesPane({
         image={
           previewImage && {
             ...previewImage,
-            rotation: imageRotationForBlock(draft, previewImage.blockId),
+            rotation: imageRotationForBlock(w.arranged, previewImage.blockId),
             rotationOverride: draft.imageRotations[previewImage.blockId],
             output: draft.imageOutputOverrides[previewImage.blockId] ?? draft.imageOutput,
           }
@@ -148,6 +149,7 @@ export function ImagesPane({
         <details className="image-defaults">
           <summary>Defaults</summary>
           <fieldset disabled={!!w.kept}>
+            <StudioControls w={w} s={draft} group="images" />
             <ImageOutputControls w={w} />
             <RichFeatures w={w} group="images" />
             <label className="check-field">
@@ -159,21 +161,31 @@ export function ImagesPane({
               />
             </label>
             <label className="field">
-              <span>Image layout</span>
+              <span>{draft.studio.artwork === 'manual' ? 'Image layout' : 'Fallback layout'}</span>
               <Dropdown
                 label="Default image layout"
                 value={imageLayoutValue(draft, defaultImageLayout(draft))}
                 options={imageLayoutOptionsFor(draft)}
-                onChange={(value) => w.edit({ imageLayout: value as ImageLayout })}
+                onChange={(value) =>
+                  w.edit({
+                    imageLayout: value as ImageLayout,
+                    studio: { ...draft.studio, artwork: 'manual' },
+                  })
+                }
               />
             </label>
             <label className="field">
-              <span>Orientation</span>
+              <span>{draft.studio.autoRotate ? 'Base orientation' : 'Orientation'}</span>
               <Dropdown
                 label="Default image orientation"
                 value={String(defaultImageRotation(draft))}
                 options={imageRotationOptions}
-                onChange={(value) => w.edit({ imageRotation: Number(value) as ImageRotation })}
+                onChange={(value) =>
+                  w.edit({
+                    imageRotation: Number(value) as ImageRotation,
+                    studio: { ...draft.studio, autoRotate: false },
+                  })
+                }
               />
             </label>
             <label className="check-field">
@@ -213,7 +225,7 @@ export function ImagesPane({
                 <summary>
                   {asset && (
                     <img
-                      src={`/api/documents/${doc.id}/assets/${asset.id}${imageOutputQuery({ mode: 'original', strength: 'gentle' }, imageRotationForBlock(draft, group[0].id))}`}
+                      src={`/api/documents/${doc.id}/assets/${asset.id}${imageOutputQuery({ mode: 'original', strength: 'gentle' }, imageRotationForBlock(w.arranged, group[0].id))}`}
                       alt=""
                       loading="lazy"
                     />
@@ -250,7 +262,7 @@ export function ImagesPane({
                       className="repeated-image-preview"
                       src={`/api/documents/${doc.id}/assets/${asset.id}${imageOutputQuery(
                         draft.imageOutputOverrides[group[0].id] ?? draft.imageOutput,
-                        imageRotationForBlock(draft, group[0].id),
+                        imageRotationForBlock(w.arranged, group[0].id),
                       )}`}
                       alt={asset.alt || 'Repeated image'}
                     />
@@ -265,7 +277,9 @@ export function ImagesPane({
       {!controlsOnly && (
         <div className="image-list">
           {filteredImages.map(({ block, asset, section, cell, context, heading }) => {
-            const i = images.findIndex((entry) => entry.block.id === block.id);
+            const i = w.imageLookup.positions.get(block.id)!;
+            const rotation = imageRotationForBlock(w.arranged, block.id);
+            const sideways = rotation === 90 || rotation === 270;
             const included =
               (!!heading || !draft.excludedImageIds.includes(block.id)) &&
               (!sectionId || !draft.selectedSections || draft.selectedSections.includes(sectionId));
@@ -302,7 +316,7 @@ export function ImagesPane({
               >
                 {asset && (
                   <img
-                    src={`/api/documents/${doc.id}/assets/${asset.id}${imageOutputQuery({ mode: 'original', strength: 'gentle' }, imageRotationForBlock(draft, block.id))}`}
+                    src={`/api/documents/${doc.id}/assets/${asset.id}${imageOutputQuery({ mode: 'original', strength: 'gentle' }, imageRotationForBlock(w.arranged, block.id))}`}
                     alt=""
                     loading="lazy"
                   />
@@ -421,7 +435,9 @@ export function ImagesPane({
                       >
                         <img
                           className="image-large-preview"
-                          src={`/api/documents/${doc.id}/assets/${asset.id}${imageOutputQuery(draft.imageOutputOverrides[block.id] ?? draft.imageOutput, imageRotationForBlock(draft, block.id))}`}
+                          width={sideways ? asset.height : asset.width}
+                          height={sideways ? asset.width : asset.height}
+                          src={`/api/documents/${doc.id}/assets/${asset.id}${imageOutputQuery(draft.imageOutputOverrides[block.id] ?? draft.imageOutput, rotation)}`}
                           alt={asset.alt || `Image ${i + 1}`}
                         />
                       </button>
@@ -430,7 +446,7 @@ export function ImagesPane({
                       <ImageTreatmentControls w={w} block={block} heading={heading} />
                       {!heading && (
                         <ImageRotationControls
-                          rotation={imageRotationForBlock(draft, block.id)}
+                          rotation={rotation}
                           override={draft.imageRotations[block.id]}
                           onInherit={() => w.edit(imageRotationChanges(draft, [block.id], 'inherit'))}
                           onChange={(rotation) =>
@@ -495,7 +511,7 @@ export function ImagesPane({
                     <ImageTreatmentControls w={w} block={block} heading={heading} />
                     {!heading && (
                       <ImageRotationControls
-                        rotation={imageRotationForBlock(draft, block.id)}
+                        rotation={imageRotationForBlock(w.arranged, block.id)}
                         override={draft.imageRotations[block.id]}
                         onInherit={() => w.edit(imageRotationChanges(draft, [block.id], 'inherit'))}
                         onChange={(rotation) =>

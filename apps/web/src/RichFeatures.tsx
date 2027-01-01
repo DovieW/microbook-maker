@@ -1,5 +1,6 @@
 import { NumberInput } from './NumberInput';
-import { richFeaturesSchema, type RichFeatures as Features } from '@microbook/core';
+import { StudioControls } from './StudioControls';
+import { settingsSchema, richFeaturesSchema, type RichFeatures as Features } from '@microbook/core';
 import { Dropdown } from './ui';
 import type { Workspace } from './LayoutControls';
 export function RichFeatures({
@@ -10,7 +11,19 @@ export function RichFeatures({
   group: 'navigation' | 'references' | 'passages' | 'headings' | 'images';
 }) {
   const s = richFeaturesSchema.parse((w.kept?.settings || w.draft).rich || {});
-  const edit = (change: Partial<Features>) => w.edit({ rich: { ...s, ...change } });
+  const edit = (change: Partial<Features>) => {
+    const selected = w.draft.selectedSections;
+    const noteSelection =
+      change.notes && selected && w.doc?.sections.some((section) => section.id === 'notes')
+        ? {
+            selectedSections:
+              change.notes === 'off'
+                ? selected.filter((id) => id !== 'notes')
+                : [...new Set([...selected, 'notes'])],
+          }
+        : {};
+    w.edit({ rich: { ...s, ...change }, ...noteSelection });
+  };
   const select = (key: keyof Features, label: string, options: [string, string][]) => (
     <label className="field feature-field">
       <span>{label}</span>
@@ -68,6 +81,9 @@ export function RichFeatures({
             ['first', 'First sheet only'],
             ['off', 'Off'],
           ])}
+        {s.sheetHeaders !== 'off' && (
+          <StudioControls w={w} s={settingsSchema.parse(w.kept?.settings || w.draft)} group="header" />
+        )}
         {check('printDate', 'Print date')}
         {(w.kept?.settings || w.draft).printFormat !== 'booklet' &&
           check('chapterHeaders', 'Chapter names in mini headers')}
@@ -94,13 +110,34 @@ export function RichFeatures({
         {check('internalReferences', 'Print internal link locations')}
         {check('clickableLinks', 'Clickable PDF links')}
         {select('notes', 'Note placement', [
+          ['off', 'Omit notes'],
+          ['section', 'After section'],
           ['chapter', 'After chapter'],
           ['paragraph', 'After referring paragraph'],
           ['book', 'End of book'],
           ['source', 'Source placement'],
           ['legacy', 'Existing layout'],
         ])}
-        <small>Near-reference notes follow the paragraph; they are not pinned to the cell’s bottom.</small>
+        {s.notes === 'off' ? (
+          <small>
+            Hides linked footnotes, endnotes and their numbers. Choose After section for essay collections.
+          </small>
+        ) : (
+          <label className="field">
+            <span>Note size</span>
+            <span className="unit-input">
+              <NumberInput
+                aria-label="Note size"
+                min={70}
+                max={120}
+                step={5}
+                value={Math.round(s.noteScale * 100)}
+                onValueChange={(value) => edit({ noteScale: value / 100 })}
+              />
+              <span>%</span>
+            </span>
+          </label>
+        )}
       </details>
     );
   if (group === 'passages')
@@ -141,7 +178,7 @@ export function RichFeatures({
   if (group === 'headings')
     return (
       <>
-        {select('headingFonts', 'Heading font', [
+        {select('headingFonts', 'Heading source', [
           ['microbook', 'MicroBook'],
           ['publisher', 'Publisher when available'],
         ])}

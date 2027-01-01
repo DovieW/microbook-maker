@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import {
   defaultSettings,
+  newBookSettings,
   settingsSchema,
   type RenderSettings,
   type Mode,
@@ -53,7 +54,7 @@ export const usePreferences = create<Preferences>()(
       sidebarTab: 'layout',
       settings: {
         classic: defaultSettings('classic'),
-        book: { ...defaultSettings('book'), imageOutput: { mode: 'laser', strength: 'gentle' } },
+        book: newBookSettings(),
       },
       zoom: 1,
       zoomMode: 'fit',

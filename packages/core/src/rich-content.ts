@@ -78,22 +78,28 @@ export function prepareRichContent(doc: BookDocument, settings: RenderSettings) 
       diagnostics.push({ code, message, source });
   };
   const nav: RichNavigation[] = [];
+  const navIds = new Set<string>();
+  const hiddenNote = (b: Block) => options.notes !== 'legacy' && (b.note || b.sectionId === 'notes');
+  for (const [key, id] of anchors) {
+    const b = sourceById.get(id)?.block;
+    if (b && hiddenNote(b)) anchors.delete(key);
+  }
   for (const entry of doc.navigation || []) {
     const blockId = anchors.get(entry.targetKey);
     const block = blockId ? sourceById.get(blockId)?.block : undefined;
-    if (blockId && block && !nav.some((n) => n.blockId === blockId))
+    if (blockId && block && !hiddenNote(block) && !navIds.has(blockId)) {
+      navIds.add(blockId);
       nav.push({
         title: entry.title,
         blockId,
         depth: block.headingKind === 'chapter' ? Math.max(1, entry.depth) : entry.depth,
       });
+    }
   }
   for (const b of source)
-    if (b.kind === 'heading' && b.headingKind && !nav.some((n) => n.blockId === b.id))
+    if (b.kind === 'heading' && b.headingKind && !hiddenNote(b) && !navIds.has(b.id))
       nav.push({ title: bookBlockText(b), blockId: b.id, depth: b.headingKind === 'part' ? 0 : 1 });
-  nav.sort(
-    (a, b) => source.findIndex((s) => s.id === a.blockId) - source.findIndex((s) => s.id === b.blockId),
-  );
+  nav.sort((a, b) => sourceById.get(a.blockId)!.index - sourceById.get(b.blockId)!.index);
   if (options.contents !== 'publisher') {
     for (let i = nav.length - 1; i >= 0; i--)
       if (contentsSections.has(sourceById.get(nav[i].blockId)?.block.sectionId || '')) nav.splice(i, 1);
@@ -109,7 +115,7 @@ export function prepareRichContent(doc: BookDocument, settings: RenderSettings) 
         else anchors.delete(key);
       }
   }
-  const chapterNav = nav.filter((n) => source.find((b) => b.id === n.blockId)?.headingKind);
+  const chapterNav = nav.filter((n) => sourceById.get(n.blockId)?.block.headingKind);
   const navigation = (depth: string) => (depth === 'all' ? nav : chapterNav);
   const generated = (id: string, text: string, sectionId: string): Block => ({
     id: 'generated-' + id,
@@ -128,10 +134,22 @@ export function prepareRichContent(doc: BookDocument, settings: RenderSettings) 
       group.push(b);
       notes.set(b.noteKey, group);
     }
-  for (const [key, group] of notes) if (group.length) anchors.set(key, group[0].id);
+  for (const [key, group] of notes)
+    if (group.length) {
+      if (options.notes === 'off') anchors.delete(key);
+      else anchors.set(key, group[0].id);
+    }
   const firstReference = new Map<string, string>();
+  const allReferenced = new Set<string>();
+  if (notes.size && options.notes !== 'off' && options.notes !== 'legacy') {
+    for (const b of doc.blocks)
+      if (!b.note) {
+        for (const inline of [...b.inlines, ...(b.rows?.flat(2) || [])])
+          if (inline.targetKey && notes.has(inline.targetKey)) allReferenced.add(inline.targetKey);
+      }
+  }
   for (const b of source)
-    if (!b.note)
+    if (!b.note && (options.contents === 'publisher' || !contentsSections.has(b.sectionId)))
       for (const inline of [...b.inlines, ...(b.rows?.flat(2) || [])])
         if (inline.targetKey && notes.has(inline.targetKey) && !firstReference.has(inline.targetKey))
           firstReference.set(inline.targetKey, b.id);
@@ -145,35 +163,57 @@ export function prepareRichContent(doc: BookDocument, settings: RenderSettings) 
   let blocks = source.filter(
     (block) => options.contents === 'publisher' || !contentsSections.has(block.sectionId),
   );
-  if (options.notes !== 'legacy') {
+  if (options.notes === 'off') {
     blocks = blocks.filter((b) => !b.note && b.sectionId !== 'notes');
+  } else if (options.notes !== 'legacy') {
+    blocks = blocks.filter((b) => !b.note && b.sectionId !== 'notes');
+    const chapterEnd = new Map<string, string>(),
+      sectionEnd = new Map<string, string>();
+    const previous = new Map<string, string | undefined>();
+    const sectionFor = new Map<string, string>();
+    let markdownSection = '';
+    let last: string | undefined;
+    const included = new Set(blocks.map((b) => b.id));
+    for (const b of source) {
+      previous.set(b.id, last);
+      if (!included.has(b.id)) continue;
+      last = b.id;
+      chapterEnd.set(chapterByBlock.get(b.id)!, b.id);
+      if (doc.format === 'markdown' && b.kind === 'heading' && (b.level || 1) <= 2) markdownSection = b.id;
+      const scope = markdownSection || b.sectionId;
+      sectionFor.set(b.id, scope);
+      sectionEnd.set(scope, b.id);
+    }
     const after = new Map<string, Block[]>(),
       tail: Block[] = [];
     for (const [key, group] of notes) {
       const ref = firstReference.get(key);
-      const included = group.some((b) => source.some((s) => s.id === b.id));
-      if (!ref && !included) continue;
+      if (!ref && (allReferenced.has(key) || !group.some((b) => sourceById.has(b.id)))) continue;
+      const owner = ref && sourceById.get(ref)?.block.sectionId;
       let target: string | undefined;
       if (options.notes === 'paragraph') target = ref;
-      if (options.notes === 'chapter' && ref)
-        target = blocks.filter((b) => chapterByBlock.get(b.id) === chapterByBlock.get(ref)).at(-1)?.id;
-      if (options.notes === 'source') {
-        const ordered = blocks.filter(
-          (b) => (sourceById.get(b.id)?.index ?? Infinity) < (sourceById.get(group[0].id)?.index ?? 0),
-        );
-        target = ordered.at(-1)?.id;
-      }
+      if (options.notes === 'chapter' && ref) target = chapterEnd.get(chapterByBlock.get(ref)!);
+      if (options.notes === 'section')
+        target = sectionEnd.get((ref && sectionFor.get(ref)) || owner || group[0].originSectionId || '');
+      if (options.notes === 'source') target = previous.get(group[0].id);
       const content = group.map((b) => ({
         ...b,
-        sectionId: ref ? source.find((s) => s.id === ref)!.sectionId : b.sectionId,
+        sectionId: owner || b.sectionId,
       }));
-      if (options.clickableLinks && ref)
-        content.push({
-          ...generated('back-' + group[0].id, 'Return to reference', content[0].sectionId),
-          inlines: [{ text: 'Return to reference', targetKey: '@' + ref, generated: true }],
-        });
-      if (target) after.set(target, [...(after.get(target) || []), ...content]);
-      else tail.push(...content);
+      // Make the first word a PDF return link. No extra printed line or URL.
+      const [first, ...rest] = content[0].inlines;
+      const word = first?.text.match(/^\s*\S+/u)?.[0];
+      if (options.clickableLinks && ref && word && !first.href && !first.targetKey) {
+        content[0].inlines = [
+          { ...first, text: word, targetKey: '@' + ref },
+          ...(word.length < first.text.length ? [{ ...first, text: first.text.slice(word.length) }] : []),
+          ...rest,
+        ];
+      }
+      if (target) {
+        if (!after.has(target)) after.set(target, []);
+        after.get(target)!.push(...content);
+      } else tail.push(...content);
     }
     // Unmarked notes are never discarded.
     tail.push(...source.filter((b) => b.note && !b.noteKey));
@@ -198,23 +238,32 @@ export function prepareRichContent(doc: BookDocument, settings: RenderSettings) 
     }
   };
   blocks = blocks.flatMap((b, index, all) => {
-    const image = b.captionFor
-      ? all[index - 1]
-      : b.kind === 'image' && all[index + 1]?.captionFor !== b.id
-        ? b
-        : undefined;
-    if (!image || image.kind !== 'image' || !image.linkedHref || !settings.includeImages) return [b];
+    // The image itself carries a digital link. Only add a printed label when
+    // URLs were requested, after the last source caption in the same group.
+    if (options.urls === 'hidden' || !settings.includeImages) return [b];
+    const image = b.captionFor ? sourceById.get(b.captionFor)?.block : b;
+    if (
+      image?.kind !== 'image' ||
+      !image.linkedHref ||
+      image.linkedTargetKey ||
+      all[index + 1]?.captionFor === image.id
+    )
+      return [b];
     const alt = doc.assets.find((a) => a.id === image.assetId)?.alt || 'Image link';
+    const label = generated('image-link-' + image.id, alt, b.sectionId);
+    chapterByBlock.set(label.id, chapterByBlock.get(image.id) || b.sectionId);
     return [
       b,
       {
-        ...generated('image-link-' + image.id, alt, b.sectionId),
+        ...label,
+        captionFor: image.id,
         inlines: [{ text: alt, href: image.linkedHref, targetKey: image.linkedTargetKey, generated: true }],
       },
     ];
   });
   const enrichBlock = (b: Block): Block => {
-    if (b.kind === 'image') return b;
+    if (b.kind === 'image')
+      return b.linkedTargetKey ? { ...b, linkedTargetKey: anchors.get(b.linkedTargetKey) } : b;
     const next: Inline[] = [];
     // Join adjacent fragments of one link so styling does not repeat its destination.
     for (let i = 0; i < b.inlines.length;) {
@@ -228,8 +277,28 @@ export function prepareRichContent(doc: BookDocument, settings: RenderSettings) 
           b.inlines[j].targetKey === first.targetKey
         )
           group.push({ ...b.inlines[j++] });
-      next.push(...group);
       const visible = normalizedText(group.map((x) => x.text).join(''));
+      if (
+        options.notes === 'off' &&
+        (first.marks?.includes('noteref') || (first.targetKey && notes.has(first.targetKey)))
+      ) {
+        // Keep descriptive link text, dropping only recognizable note callouts.
+        if (!/^[\[(]?(?:note\s*)?(?:\p{N}+[a-z]?|[ivxlcdm]+|[*†‡§¶]+)[\]).]?$/iu.test(visible))
+          next.push(...group.map(({ targetKey, href, ...inline }) => inline));
+        i = j;
+        continue;
+      }
+      if (
+        first.targetKey &&
+        (/^(?:(?:go )?back to (?:note )?reference|return to (?:the )?(?:note )?reference)\s*\d*\.?$/iu.test(
+          visible,
+        ) ||
+          (b.note && /^(?:return to (?:the )?text|[↩↵↑]\uFE0E?)$/iu.test(visible)))
+      ) {
+        i = j;
+        continue;
+      }
+      next.push(...group);
       if (first.targetKey) {
         const target = first.targetKey.startsWith('@')
           ? first.targetKey.slice(1)
@@ -245,6 +314,7 @@ export function prepareRichContent(doc: BookDocument, settings: RenderSettings) 
           target &&
           options.internalReferences &&
           !notes.has(first.targetKey) &&
+          !b.note &&
           !b.generated &&
           b.kind !== 'heading'
         )
@@ -316,7 +386,7 @@ export function prepareRichContent(doc: BookDocument, settings: RenderSettings) 
       { ...generated('toc-title', 'Contents', section), kind: 'heading' as const, level: 2 },
       generated(
         'toc-help',
-        'Cells are numbered 1–16, left to right, top to bottom on each printed side.',
+        `Cells are numbered 1–${settings.studio.columns * settings.studio.rows}, left to right, top to bottom on each printed side.`,
         section,
       ),
       ...navigation(options.contentsDepth).map((n, i) => ({

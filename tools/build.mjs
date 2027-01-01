@@ -7,6 +7,7 @@ await fs.mkdir('dist', { recursive: true });
 await bundle({
   entryPoints: ['packages/renderer/src/book-browser.ts'],
   outfile: 'dist/book.js',
+  loader: { '.woff2': 'dataurl' },
   bundle: true,
   format: 'iife',
   globalName: 'Microbook',

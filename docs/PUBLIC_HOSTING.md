@@ -38,6 +38,6 @@ node tools/deploy-cloudflare.mjs --app --deploy
 
 This uses the new `cf` CLI and Build Output API v0. It does not invoke the Wrangler CLI. No runtime API key is delivered to visitors. PDF requests accept same-origin browser requests and disable scripts and outbound resources in the prepared document. Origin checking prevents cross-site browser submissions; it is not authentication against scripted clients.
 
-`.github/workflows/cloudflare.yml` deploys after a successful Verify run on master, or manually. Configure repository variable `CLOUDFLARE_ACCOUNT_ID` and narrowly scoped repository secret `CLOUDFLARE_API_TOKEN`. Never upload a local CLI OAuth profile or `.artifacts/cloudflare-proof/secrets.json` to CI.
+The [Cloudflare workflow](../.github/workflows/cloudflare.yml) runs on manual dispatch for the default branch. Pushing a commit, creating a tag or publishing a GitHub release leaves the hosted service alone. Use the repository variable `CLOUDFLARE_ACCOUNT_ID` and a narrowly scoped `CLOUDFLARE_API_TOKEN` secret. Keep local credentials outside CI.
 
 For local frontend integration testing, run `node tools/build-cloudflare.mjs --app`, start a disposable Chromium exposing DevTools on localhost:39222, then `node tools/hosted-dev.mjs` and `node tools/verify-hosted.mjs`. The local harness is development-only and does not use Cloudflare capacity. Set `HOSTED_URL` to the hosted URL for the real transport test.

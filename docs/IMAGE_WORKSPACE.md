@@ -1,25 +1,23 @@
-# Images workspace
+# Working with pictures
 
-The unified left-sidebar design in [Workspace redesign](WORKSPACE_REDESIGN.md) supersedes the original panel arrangement described below. Image inclusion, sizing, heading conversion and location semantics remain in use.
+Open **Content** in Rich mode. Pictures and text follow the same reading order. Expand a picture to see the preview and controls. Clicking its printed location takes you to that cell or booklet page. A picture that has been excluded can still be edited and restored. To hide spoilers while working, use the eye button in the top bar.
 
-The preview always shows a complete printed side. The editable **Printed side** number moves through PDF pages; zoom changes only the preview. Cell view and cell-click enlargement have been removed. Physical cells remain part of the print layout and image-size controls.
+## Choose defaults
 
-In Rich mode, the **Images** tab uses the shared left sidebar (full-screen tools on mobile). Images follow source order. Tapping a title or the row's empty area expands its options without navigating the PDF. Thumbnails are larger, and the selected row includes a full-width image preview. Tapping either image opens a separate large preview with zoom, pan, Fit, Escape/Close, and focus restoration. Only the **Sheet N · Front/Back** location or **Go to context** button jumps in the PDF; on mobile, that jump closes the tools drawer.
+In **Content → Defaults**, choose **Image sizing**. The automatic policies start from the dimensions of the asset and the available space. **Fit by shape** considers the grid, image proportions and resolution. **Save space** uses inline pictures. **Large illustrations** favors two-cell pictures. Small repeated ornaments can become flourishes. **Fixed layout** uses a single chosen treatment. Enable **Rotate images to fit** for automatic rotation when it makes better use of a full cell or spread.
 
-Treatment is the single control for Illustration, Flourish, or Heading. Heading text/type appear directly for Heading treatment; the duplicate Heading disclosure and checkbox have been removed. Checkboxes throughout the workspace retain native semantics with a consistent mint mark, keyboard focus, disabled states, and a 44px touch target.
+A specific image choice takes priority. Use **Use book default** or reset its orientation to return to the book-wide behavior. The [image output](IMAGE_OUTPUT.md) settings control grayscale and contrast independently of layout.
 
-The image buttons shown on hover, keyboard focus, or touch open the editor at the corresponding image. Highlights and controls are HTML overlays, never PDF content. Older PDFs without identified image regions still support sidebar jumps through their existing cell maps; their precise overlays appear after an ordinary Apply.
+## Work in groups
 
-Individual inclusion and two-cell controls remain independent of navigation. The collapsed **Defaults** section contains global illustration inclusion, two-cell layout and image scale. All image controls have moved out of Settings. Apply uses the same shared draft as the toolbar and Settings, including pending typography or metadata changes. It keeps the sidebar open and preserves the actual reading position across repagination. Merely inspecting a different image does not change that position. Failure or cancellation keeps the prior preview.
+**Review images** shows all pictures in one place. Filter the list, select the visible group and apply a size, orientation or inclusion change to the draft. Undo reverses the group. **Repeated images** lets you work with recurring assets such as ornaments. Separate occurrences can still have individual settings.
 
-Excluded images remain listed. **Not in preview → Go to context** navigates to the nearest following rendered source block, or the preceding block when there is no following content. With no rendered context the button is disabled. Until Apply succeeds, locations refer to the existing PDF, including images pending exclusion.
+[Print check](BOOK_STUDIO.md#check-the-proof) uses the measured size of placed images. Select a low-resolution warning to review those pictures together. The warning is about available detail at the printed size. Looking at the original and processed preview can help decide whether a smaller placement is useful.
 
-Image choices and selected image are remembered per document. The shared sidebar preferences preserve its width and active tab. Mobile tools start closed after reload; opening a preview does not change saved print settings or reading positions. Basic hides the image editor and image overlays.
+## Placement
 
-## Verification
+A flourish is a small centered ornament. An inline picture stays with the text. A full cell can share unused space with following prose. Larger pictures reserve a two-cell row or four-cell rectangle. Booklet pages keep pictures on one page. Captions and recognized chart credits travel with the illustration when they fit.
 
-The quick suite covers complete-sheet PDF pixel fidelity, sheet navigation and mode caching; image jumps and source-context fallback; one/two-cell overlay geometry at different zoom levels; Apply relocation and exclusion; mobile dialogs and keyboard controls; legacy maps without region IDs; and migration from Cell-view preferences. Existing PDF content, black-ink, folding and Basic regression checks remain in place.
+The preview's highlights and buttons stay off the printed page. Converting [heading artwork](HEADING_ARTWORK.md) to text replaces the illustration in the proof. The source asset remains available.
 
-Verified September 6, 2026: `npm run mb -- check --out .artifacts/images-sidebar/final-check` passed 25 logic tests, 30 Basic tests, rendering/content checks and all 18 browser workflows. Five focused image browser workflows also passed against the packaged runtime with copied Library storage. Desktop/mobile screenshots and the copied real-book image list were inspected.
-
-An isolated upgrade check verified the frontend, renderer health, and library access. Existing source and PDF files matched their checksums. The change affected preview controls and image-region metadata.
+See [physical-print refinements](PRINT_REFINEMENTS.md) and the [layout guide](BOOK_STUDIO.md) for spacing and test printing.

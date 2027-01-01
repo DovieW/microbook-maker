@@ -1,10 +1,12 @@
+import { version } from '../../../../package.json';
 import { renderPdfPages } from '../../../../packages/core/src/pdf';
 import { renderImageTestPrint } from '../../../../packages/core/src/image-test-print';
 import { Buffer } from 'buffer';
-import { get, put, putOwned, entries, removeDocument } from './db';
+import { get, put, putOwned, entries, indexHistory, removeDocument } from './db';
 import { imageBlob } from './images';
 import {
   settingsSchema,
+  editorJob,
   effectiveSettings,
   metadataSchema,
   customTextSchema,
@@ -17,7 +19,7 @@ import {
   type RenderJob,
   type Asset,
 } from '@microbook/core';
-const fingerprint = { renderer: 'hosted-browser-6' };
+const fingerprint = { renderer: 'hosted-browser-7' };
 const active = new Map<string, AbortController>();
 let queue = Promise.resolve();
 const channel = new BroadcastChannel('microbook-render-jobs');
@@ -25,7 +27,7 @@ channel.addEventListener('message', (event) => {
   if (event.data.type === 'query') channel.postMessage({ type: 'active', ids: [...active.keys()] });
   if (event.data.type === 'cancel') active.get(event.data.id)?.abort();
   if (event.data.type === 'delete')
-    void jobs(event.data.id).then((list) => list.forEach((job) => active.get(job.id)?.abort()));
+    void jobIndex(event.data.id).then((list) => list.forEach((job) => active.get(job.id)?.abort()));
 });
 const json = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -44,24 +46,56 @@ async function uploadedImage(file: FormDataEntryValue | null) {
   const extension = '.' + (file.name.split('.').pop() || '').toLowerCase();
   const mediaType = [...imageTypes.values()].includes(file.type) ? file.type : imageTypes.get(extension);
   if (!mediaType) throw Error('Choose a PNG, JPEG, WebP, GIF, or SVG image');
-  imageDimensions(Buffer.from(await file.arrayBuffer()), mediaType);
+  const dimensions = imageDimensions(Buffer.from(await file.arrayBuffer()), mediaType);
   const canonicalExtension =
     mediaType === 'image/jpeg'
       ? '.jpg'
       : mediaType === 'image/svg+xml'
         ? '.svg'
         : `.${mediaType.split('/')[1]}`;
-  return { file, mediaType, extension: canonicalExtension };
+  return { file, mediaType, dimensions, extension: canonicalExtension };
 }
 async function documentById(id: string) {
   const doc = await get<BookDocument>('doc:' + id);
   if (!doc) throw Error('This book was removed or its browser data was cleared. Open it again to continue.');
   return doc;
 }
-async function jobs(id: string) {
-  return (await entries())
-    .filter(([k, v]) => k.startsWith('job:') && v.documentId === id)
-    .map(([, v]) => v as RenderJob);
+async function legacyDimensions(doc: BookDocument) {
+  for (const asset of doc.assets) {
+    if (asset.width && asset.height) continue;
+    const item = await get<{ blob: Blob }>('file:' + doc.id + '/' + asset.path);
+    if (item?.blob)
+      try {
+        Object.assign(asset, imageDimensions(Buffer.from(await item.blob.arrayBuffer()), asset.mediaType));
+      } catch {
+        /* Keep the original entry available for troubleshooting. */
+      }
+  }
+}
+async function jobIndex(id: string) {
+  return (await entries('summary:job:')).filter(([, v]) => v.documentId === id).map(([, v]) => v);
+}
+async function jobs(doc: BookDocument, request: Request) {
+  let rows = await jobIndex(doc.id);
+  const editor = request.headers.get('X-Microbook-View') === 'editor';
+  if (editor) {
+    const ids = new Set([
+      ...(request.headers.get('X-Microbook-Renders') || '').split(',').slice(0, 8),
+      doc.lastRenderId,
+      ...Object.values(doc.lastRenderIds || {}),
+    ]);
+    for (const mode of ['classic', 'book']) {
+      const latest = rows
+        .filter((j) => j.status === 'completed' && j.settings.mode === mode)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+      if (latest) ids.add(latest.id);
+    }
+    rows = rows.filter((j) => ids.has(j.id));
+  }
+  const results = await Promise.all(rows.map((j) => get<RenderJob>('job:' + j.id)));
+  return results.flatMap((job) =>
+    job ? [{ ...(editor ? editorJob(job) : job), settings: settingsSchema.parse(job.settings) }] : [],
+  );
 }
 async function save(job: RenderJob) {
   job.updatedAt = new Date().toISOString();
@@ -109,6 +143,7 @@ async function run(job: RenderJob) {
   controller.signal.addEventListener('abort', cancel);
   try {
     const doc = await documentById(job.documentId);
+    await legacyDimensions(doc);
     job.status = 'running';
     job.startedAt = new Date().toISOString();
     job.phase = 'Laying out book';
@@ -269,7 +304,7 @@ async function handle(request: Request): Promise<Response> {
     parts = url.pathname.split('/').filter(Boolean),
     method = request.method;
   if (url.pathname === '/api/health')
-    return json({ ok: true, version: '2.5.3', rendererReady: true, fingerprint, hosted: true });
+    return json({ ok: true, version, rendererReady: true, fingerprint, hosted: true });
   if (url.pathname === '/api/metadata/lookup') return fetch('/_cloud/metadata' + url.search);
   if (parts[1] === 'image-test-print') {
     const list = await fetch('/hosted-print-samples/samples.json').then((r) => r.json());
@@ -288,17 +323,19 @@ async function handle(request: Request): Promise<Response> {
   }
   if (url.pathname === '/api/documents') {
     if (method === 'GET') {
-      const rows = await entries(),
-        allJobs = rows.filter(([k]) => k.startsWith('job:')).map(([, v]) => v);
+      const rows = await entries('summary:');
+      const byBook = new Map<string, unknown[]>();
+      for (const [key, value] of rows) {
+        if (!key.startsWith('summary:job:')) continue;
+        const { cacheKey, ...row } = value;
+        const list = byBook.get(row.documentId) || [];
+        list.push(row);
+        byBook.set(row.documentId, list);
+      }
       return json(
         rows
-          .filter(([k]) => k.startsWith('doc:'))
-          .map(([, doc]) => ({
-            ...doc,
-            blocks: undefined,
-            assets: undefined,
-            renders: allJobs.filter((j) => j.documentId === doc.id),
-          })),
+          .filter(([k]) => k.startsWith('summary:doc:'))
+          .map(([, doc]) => ({ ...doc, renders: byBook.get(doc.id) || [] })),
       );
     }
     if (method === 'POST') {
@@ -322,17 +359,19 @@ async function handle(request: Request): Promise<Response> {
   if (parts[1] === 'documents' && parts[2]) {
     const doc = await documentById(parts[2]);
     if (parts.length === 3) {
-      if (method === 'GET')
-        return json({ ...doc, renders: await jobs(doc.id), rendererFingerprint: fingerprint });
+      if (method === 'GET') {
+        await legacyDimensions(doc);
+        return json({ ...doc, renders: await jobs(doc, request), rendererFingerprint: fingerprint });
+      }
       if (method === 'PATCH') {
         const body = await request.json();
         doc.metadata = metadataSchema.parse(body.metadata);
         await putOwned('doc:' + doc.id, { ...doc, documentId: doc.id });
-        return json(doc);
+        return json(request.headers.get('X-Microbook-View') === 'editor' ? { metadata: doc.metadata } : doc);
       }
       if (method === 'DELETE') {
         channel.postMessage({ type: 'delete', id: doc.id });
-        for (const job of await jobs(doc.id)) active.get(job.id)?.abort();
+        for (const job of await jobIndex(doc.id)) active.get(job.id)?.abort();
         await removeDocument(doc.id);
         return noContent();
       }
@@ -344,7 +383,7 @@ async function handle(request: Request): Promise<Response> {
     }
     if (parts[3] === 'images' && parts.length === 4 && method === 'POST') {
       const form = await request.formData();
-      const { file, mediaType, extension } = await uploadedImage(form.get('file'));
+      const { file, mediaType, dimensions, extension } = await uploadedImage(form.get('file'));
       const id = crypto.randomUUID();
       const assetId = `custom-asset-${id}`;
       const assetPath = `custom-assets/${assetId}${extension}`;
@@ -353,6 +392,7 @@ async function handle(request: Request): Promise<Response> {
         assetId,
         path: assetPath,
         mediaType,
+        ...dimensions,
         title: String(form.get('title') || '').trim() || 'Custom image',
         alt: String(form.get('alt') || ''),
       });
@@ -362,7 +402,7 @@ async function handle(request: Request): Promise<Response> {
     }
     if (parts[3] === 'images' && parts[4] && method === 'PUT') {
       const form = await request.formData();
-      const { file, mediaType, extension } = await uploadedImage(form.get('file'));
+      const { file, mediaType, dimensions, extension } = await uploadedImage(form.get('file'));
       const assetId = `custom-asset-${crypto.randomUUID()}`;
       const assetPath = `custom-assets/${assetId}${extension}`;
       const current = doc.blocks.find((block) => block.id === parts[4]);
@@ -371,6 +411,7 @@ async function handle(request: Request): Promise<Response> {
         id: assetId,
         path: assetPath,
         mediaType,
+        ...dimensions,
         alt: String(form.get('alt') || '').trim() || old?.alt || 'Replacement image',
         custom: true,
       };
@@ -425,18 +466,26 @@ async function handle(request: Request): Promise<Response> {
         settings,
         metadata: doc.metadata,
         contentRevision: doc.contentRevision || 0,
+        printDay:
+          settings.mode === 'book' && doc.format !== 'pdf' && settings.rich.printDate
+            ? new Date().toISOString().slice(0, 10)
+            : undefined,
         fingerprint,
       });
-      const cached = (await jobs(doc.id)).find(
+      const record = (await jobIndex(doc.id)).find(
         (j) => j.cacheKey === cacheKey && ['completed', 'queued', 'running'].includes(j.status),
       );
-      if (cached && !body.force) {
+      const cached = !body.force && record && (await get<RenderJob>('job:' + record.id));
+      if (cached) {
         if (cached.status === 'completed') {
           doc.lastRenderId = cached.id;
           doc.lastRenderIds = { ...doc.lastRenderIds, [settings.mode]: cached.id };
           await putOwned('doc:' + doc.id, { ...doc, documentId: doc.id });
         }
-        return json({ ...cached, cached: cached.status === 'completed' });
+        return json({
+          ...(request.headers.get('X-Microbook-View') === 'editor' ? editorJob(cached) : cached),
+          cached: cached.status === 'completed',
+        });
       }
       const job: RenderJob = {
         version: 1,
@@ -459,11 +508,15 @@ async function handle(request: Request): Promise<Response> {
     }
   }
   if (parts[1] === 'renders' && parts[2]) {
-    const job = await get<RenderJob>('job:' + parts[2]);
+    // Lease pings and PDF streams do not need the full text and image map.
+    if (['lease', 'release'].includes(parts[3])) return noContent();
+    const binary = ['pdf', 'reading-pdf', 'download', 'thumbnail'].includes(parts[3]);
+    const job = await get<RenderJob>((binary ? 'summary:job:' : 'job:') + parts[2]);
     if (!job) return json({ error: 'Render not found' }, 404);
-    await documentById(job.documentId);
+    if (!(await get('summary:doc:' + job.documentId))) return json({ error: 'Book unavailable' }, 404);
     if (parts.length === 3) {
-      if (method === 'GET') return json(job);
+      if (method === 'GET')
+        return json(request.headers.get('X-Microbook-View') === 'editor' ? editorJob(job) : job);
       if (method === 'PATCH') {
         const body = await request.json();
         if (job.status !== 'completed') return json({ error: 'Wait for the PDF to finish' }, 409);
@@ -488,10 +541,9 @@ async function handle(request: Request): Promise<Response> {
       }
       return json(job);
     }
-    if (['lease', 'release'].includes(parts[3])) return noContent();
     if (parts[3] === 'map') return json(job.result?.cells || []);
     if (parts[3] === 'export') return json({ url: `/api/renders/${job.id}/download` });
-    if (['pdf', 'reading-pdf', 'download', 'thumbnail'].includes(parts[3])) {
+    if (binary) {
       const record = await get(
         'binary:/api/renders/' + job.id + '/' + (parts[3] === 'download' ? 'pdf' : parts[3]),
       );
@@ -507,6 +559,7 @@ async function handle(request: Request): Promise<Response> {
   return json({ error: 'Endpoint is not available in this edition' }, 404);
 }
 export async function startHosted() {
+  await indexHistory();
   const live = new Set<string>();
   const hear = (event: MessageEvent) => {
     if (event.data.type === 'active') for (const id of event.data.ids) live.add(id);
@@ -516,8 +569,11 @@ export async function startHosted() {
   await new Promise((resolve) => setTimeout(resolve, 300));
   channel.removeEventListener('message', hear);
   // A closed tab cannot finish an in-browser layout; never leave an orphaned spinner.
-  for (const [key, job] of await entries())
-    if (key.startsWith('job:') && !live.has(job.id) && ['queued', 'running'].includes(job.status)) {
+  for (const [, row] of await entries('summary:job:'))
+    if (!live.has(row.id) && ['queued', 'running'].includes(row.status)) {
+      const key = 'job:' + row.id;
+      const job = await get<RenderJob>(key);
+      if (!job || !['queued', 'running'].includes(job.status)) continue;
       job.status = 'failed';
       job.phase = 'Interrupted';
       job.error = 'The tab closed before rendering finished. Apply again to retry.';

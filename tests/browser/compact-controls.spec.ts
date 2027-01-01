@@ -186,13 +186,13 @@ test('printed contents ellipsize by default and position headers fit their final
   expect(off.runningHeaders).toHaveLength(0);
   const quadrants = await inspect(false, 'every', 3, false);
   const quadrantHalfGap = (3 * 96) / 25.4 / 2;
-  expect(quadrants.paddings[0].bottom).toBe(0);
+  expect(quadrants.paddings[0].bottom).toBe(2);
   expect(quadrants.paddings[1].right).toBeCloseTo(quadrantHalfGap, 2);
-  expect(quadrants.paddings[2].top).toBe(0);
+  expect(quadrants.paddings[2].top).toBe(2);
   expect(quadrants.paddings[2].bottom).toBeCloseTo(quadrantHalfGap, 2);
   expect(quadrants.paddings[3].top).toBeCloseTo(quadrantHalfGap, 2);
-  expect(quadrants.paddings[3].bottom).toBe(0);
-  expect(quadrants.paddings[4].top).toBe(0);
+  expect(quadrants.paddings[3].bottom).toBe(2);
+  expect(quadrants.paddings[4].top).toBe(2);
   const quadrantFlow = await inspect(false, 'every', 2.5, true, 'quadrants');
   expect(quadrantFlow.flowSlots).toEqual([0, 1, 4, 5, 2, 3, 6, 7, 8, 9, 12, 13, 10, 11, 14, 15]);
   expect(quadrantFlow.firstPagePositionSlots).toEqual([2, 8, 10]);

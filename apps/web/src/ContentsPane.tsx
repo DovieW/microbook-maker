@@ -7,12 +7,13 @@ import {
   type ContentOrderItem,
 } from '@microbook/core';
 import { ListFilter } from 'lucide-react';
-import { printedLocation, imageLocations } from './imageLocations';
+import { printedLocation } from './imageLocations';
 import { SectionPreview } from './SectionPreview';
 import { SectionSource } from './SectionSource';
 import { hasSectionContent, sectionStatus } from './sectionContent';
 import { AddContentDialog } from './CustomContentDialogs';
 import { ImagesPane } from './ImagesPane';
+import { ArtworkGallery } from './ArtworkGallery';
 import { ContentPosition, ContentRowHeader } from './ContentRow';
 import { AnimatedDisclosure } from './motion';
 import { useContentReorderMotion } from './useContentReorderMotion';
@@ -35,13 +36,13 @@ function pinGeneratedContents(
   if (!generated) return order;
   const contentsIndex = order.findIndex((item) => item.kind === 'section' && contentsSections.has(item.id));
   if (contentsIndex < 0) return order;
+  const byAnchor = new Map<string, string>();
+  for (const block of doc.blocks)
+    for (const key of [block.source, ...(block.anchorKeys || [])])
+      if (!byAnchor.has(key)) byAnchor.set(key, block.sectionId);
   const readingSection = doc.navigation
-    ?.map((entry) =>
-      doc.blocks.find(
-        (block) => block.source === entry.targetKey || block.anchorKeys?.includes(entry.targetKey),
-      ),
-    )
-    .find((block) => block && !contentsSections.has(block.sectionId))?.sectionId;
+    ?.map((entry) => byAnchor.get(entry.targetKey))
+    .find((id) => id && !contentsSections.has(id));
   if (!readingSection) return order;
   const pinned = [...order];
   const [contents] = pinned.splice(contentsIndex, 1);
@@ -69,15 +70,21 @@ export function ContentsPane({ w }: { w: Workspace }) {
     }
     return map;
   }, [w.doc, w.preview?.result]);
+  const bySection = useMemo(() => {
+    const grouped = new Map<string, BookDocument['blocks']>();
+    for (const b of w.doc?.blocks || []) {
+      if (!grouped.has(b.sectionId)) grouped.set(b.sectionId, []);
+      grouped.get(b.sectionId)!.push(b);
+    }
+    return grouped;
+  }, [w.doc?.blocks]);
   if (!w.doc) return null;
   const doc = w.doc;
   const settings = w.kept?.settings || w.draft;
   const sourceOrder = orderedContent(doc, settings.sectionOrder);
   const sections = new Map(doc.sections.map((section) => [section.id, section]));
   const images = doc.blocks.filter((block) => block.kind === 'image');
-  const editableImageIds = new Set(
-    imageLocations(doc, w.preview?.result, settings).map((entry) => entry.block.id),
-  );
+  const editableImageIds = new Set(w.imageEntries.map((entry) => entry.block.id));
   const contentsSections = new Set(
     doc.blocks.filter((block) => block.tocContent).map((block) => block.sectionId),
   );
@@ -89,15 +96,21 @@ export function ContentsPane({ w }: { w: Workspace }) {
   );
   const detached = new Set(order.filter((item) => item.kind === 'image').map((item) => item.id));
   const selected = settings.selectedSections || doc.sections.map((section) => section.id);
+  const selectedSet = new Set(selected);
   const isIncluded = (id: string) =>
-    contentsSections.has(id) && settings.rich.contents !== 'publisher'
-      ? settings.rich.contents === 'compact'
-      : selected.includes(id);
+    id === 'notes' && settings.rich.notes !== 'legacy'
+      ? settings.rich.notes !== 'off'
+      : contentsSections.has(id) && settings.rich.contents !== 'publisher'
+        ? settings.rich.contents === 'compact'
+        : selectedSet.has(id);
   const allSelected = doc.sections.every((section) => isIncluded(section.id));
   const includedCount = doc.sections.filter((section) => isIncluded(section.id)).length;
+  const imageById = new Map(images.map((b) => [b.id, b]));
+  const imageIndexById = new Map(images.map((b, i) => [b.id, i]));
+  const assetsById = new Map(doc.assets.map((a) => [a.id, a]));
   const visibleImage = (id: string) => {
-    const block = images.find((entry) => entry.id === id);
-    const asset = doc.assets.find((entry) => entry.id === block?.assetId);
+    const block = imageById.get(id);
+    const asset = assetsById.get(block?.assetId || '');
     const section = sections.get(block?.sectionId || '');
     const matches = `${section?.title || ''} ${asset?.alt || ''}`.toLowerCase().includes(query.toLowerCase());
     return matches && (filter !== 'custom' || !!block?.custom || !!asset?.custom);
@@ -129,12 +142,17 @@ export function ContentsPane({ w }: { w: Workspace }) {
     w.edit({ sectionOrder: tokens });
     announce('Restored image to its original section');
   };
-  const toggleAll = () => {
+  const toggleAll = (remove: boolean) => {
     const rich =
       contentsSections.size && settings.rich.contents !== 'publisher'
-        ? { ...settings.rich, contents: allSelected ? ('none' as const) : ('compact' as const) }
+        ? { ...settings.rich, contents: remove ? ('none' as const) : ('compact' as const) }
         : settings.rich;
-    w.edit({ selectedSections: allSelected ? [] : null, rich });
+    w.edit({
+      selectedSections: remove ? [] : null,
+      rich: sections.has('notes')
+        ? { ...rich, notes: remove ? 'off' : rich.notes === 'off' ? 'section' : rich.notes }
+        : rich,
+    });
   };
   const showSections = filter !== 'images';
   const showImages = filter !== 'sections';
@@ -178,11 +196,20 @@ export function ContentsPane({ w }: { w: Workspace }) {
         </div>
         <div className="list-summary">
           <span>
-            {includedCount} / {doc.sections.length} sections included
+            {includedCount} / {doc.sections.length} sections{allSelected || !includedCount ? ' included' : ''}
           </span>
-          <button disabled={!!w.kept} onClick={toggleAll}>
-            {allSelected ? 'Deselect all' : 'Select all'}
-          </button>
+          <span>
+            {!allSelected && (
+              <button disabled={!!w.kept} onClick={() => toggleAll(false)}>
+                Select all
+              </button>
+            )}
+            {includedCount > 0 && (
+              <button disabled={!!w.kept} onClick={() => toggleAll(true)}>
+                Deselect all
+              </button>
+            )}
+          </span>
         </div>
         <div className="contents-order-tools">
           <span>Drag content or enter a position</span>
@@ -197,7 +224,12 @@ export function ContentsPane({ w }: { w: Workspace }) {
           </button>
         </div>
       </div>
-      {showImages && <ImagesPane w={w} embedded controlsOnly />}
+      {showImages && (
+        <>
+          <ArtworkGallery w={w} />
+          <ImagesPane w={w} embedded controlsOnly />
+        </>
+      )}
       <span className="sr-only" role="status">
         {announcement}
       </span>
@@ -205,7 +237,7 @@ export function ContentsPane({ w }: { w: Workspace }) {
         {order.map((item) => {
           if (item.kind === 'image') {
             if (!showImages || !visibleImage(item.id)) return null;
-            const imageIndex = images.findIndex((image) => image.id === item.id);
+            const imageIndex = imageIndexById.get(item.id) ?? -1;
             return (
               <ContentImage
                 key={imageOrderToken(item.id)}
@@ -221,7 +253,7 @@ export function ContentsPane({ w }: { w: Workspace }) {
                   const explicit = topLevelTokens.indexOf(token);
                   if (explicit >= 0) return explicit + 1;
                   const imageId = token.startsWith('image:') ? token.slice(6) : '';
-                  const parent = images.find((image) => image.id === imageId)?.sectionId;
+                  const parent = imageById.get(imageId)?.sectionId;
                   return Math.max(1, topLevelTokens.indexOf(parent || '') + 1);
                 }}
                 onMove={(position) => move(imageOrderToken(item.id), position, `image ${imageIndex + 1}`)}
@@ -231,13 +263,13 @@ export function ContentsPane({ w }: { w: Workspace }) {
           }
           const section = sections.get(item.id);
           if (!section) return null;
-          const sectionImages = images.filter(
-            (image) => image.sectionId === section.id && !detached.has(image.id),
+          const sectionImages = (bySection.get(section.id) || []).filter(
+            (image) => image.kind === 'image' && !detached.has(image.id),
           );
           const matchingImages = sectionImages.filter((image) => visibleImage(image.id));
           const sectionMatches = section.title.toLowerCase().includes(query.toLowerCase());
           const customMatches = filter !== 'custom' || !!section.custom;
-          const sectionBlocks = doc.blocks.filter((block) => block.sectionId === section.id);
+          const sectionBlocks = bySection.get(section.id) || [];
           // A section containing a single image is one editable item, not two copies of its title.
           const imageOnly =
             sectionBlocks.length === 1 &&
@@ -251,8 +283,9 @@ export function ContentsPane({ w }: { w: Workspace }) {
               {showSection && (
                 <SectionRow
                   w={w}
+                  blocks={sectionBlocks}
                   item={item}
-                  title={section.title}
+                  title={section.id === 'notes' ? 'Footnotes & endnotes' : section.title}
                   location={locations.get(section.id)}
                   included={isIncluded(section.id)}
                   generatedContents={
@@ -270,7 +303,7 @@ export function ContentsPane({ w }: { w: Workspace }) {
               )}
               {showImages &&
                 matchingImages.map((image) => {
-                  const imageIndex = images.findIndex((entry) => entry.id === image.id);
+                  const imageIndex = imageIndexById.get(image.id)!;
                   const sectionPosition = topLevelTokens.indexOf(section.id) + 1;
                   return (
                     <ContentImage
@@ -287,7 +320,7 @@ export function ContentsPane({ w }: { w: Workspace }) {
                         const explicit = topLevelTokens.indexOf(token);
                         if (explicit >= 0) return explicit + 1;
                         const imageId = token.startsWith('image:') ? token.slice(6) : '';
-                        const parent = images.find((entry) => entry.id === imageId)?.sectionId;
+                        const parent = imageById.get(imageId)?.sectionId;
                         return Math.max(1, topLevelTokens.indexOf(parent || '') + 1);
                       }}
                       onMove={(position) =>
@@ -377,6 +410,7 @@ function ContentImage({
 
 function SectionRow({
   w,
+  blocks,
   item,
   title,
   location,
@@ -392,6 +426,7 @@ function SectionRow({
   move,
 }: {
   w: Workspace;
+  blocks: BookDocument['blocks'];
   item: ContentOrderItem;
   title: string;
   location?: CellMap;
@@ -408,7 +443,6 @@ function SectionRow({
 }) {
   if (item.kind !== 'section') return null;
   const active = w.selectedSectionId === item.id;
-  const blocks = w.doc!.blocks.filter((block) => block.sectionId === item.id);
   const hasContent = hasSectionContent(blocks);
   const status = sectionStatus({
     included,
@@ -449,19 +483,32 @@ function SectionRow({
           disabled={!!w.kept}
           checked={included}
           onChange={(event) => {
+            if (item.id === 'notes') {
+              const include = event.target.checked;
+              w.edit({
+                rich: { ...settings.rich, notes: include ? 'section' : 'off' },
+                selectedSections: include
+                  ? [...new Set([...selected, item.id])]
+                  : selected.filter((id) => id !== item.id),
+              });
+              return;
+            }
             if (generatedContents) {
               w.edit({ rich: { ...settings.rich, contents: event.target.checked ? 'compact' : 'none' } });
               return;
             }
             w.edit({
               selectedSections: event.target.checked
-                ? [...selected, item.id]
+                ? [...new Set([...selected, item.id])]
                 : selected.filter((id) => id !== item.id),
             });
           }}
         />
       </ContentRowHeader>
       <AnimatedDisclosure open={active}>
+        {item.id === 'notes' && (
+          <p className="section-status-note">Choose where notes print in Layout under Links &amp; notes.</p>
+        )}
         {!included && (
           <p className="section-status-note">Excluded from your selection. Include it again to restore it.</p>
         )}

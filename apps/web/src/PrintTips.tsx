@@ -9,7 +9,7 @@ const External = ({ href, children }: { href: string; children: React.ReactNode 
   </a>
 );
 
-export function PrintTips({ booklet = false }: { booklet?: boolean }) {
+export function PrintTips({ booklet = false, cells = 16 }: { booklet?: boolean; cells?: number }) {
   return (
     <Dialog.Root>
       <Dialog.Trigger asChild>
@@ -91,7 +91,7 @@ export function PrintTips({ booklet = false }: { booklet?: boolean }) {
                   <strong>Pages per sheet:</strong> 1 —{' '}
                   {booklet
                     ? 'MicroBook already arranges the cut pieces on each side'
-                    : 'MicroBook already places 16 cells on each side'}
+                    : 'MicroBook already places ' + cells + ' cells on each side'}
                 </li>
                 <li>
                   <strong>Two-sided:</strong> Flip on long edge for portrait Letter

@@ -25,7 +25,7 @@ export function ImageTreatmentControls({
 }) {
   const s = w.kept?.settings || w.draft;
   const treatment = s.imageTreatments[block.id];
-  const layout = imageLayoutForBlock(s, block.id);
+  const layout = imageLayoutForBlock(w.arranged, block.id);
   const override = imageLayoutOverride(s, block.id);
   const matches = matchingImageBlocks(w.doc!, block);
   const set = (value: typeof treatment) =>
@@ -39,7 +39,15 @@ export function ImageTreatmentControls({
         <Dropdown
           label="Image layout"
           value={override ? imageLayoutValue(s, override) : 'inherit'}
-          options={[['inherit', 'Use book default'], ...imageLayoutOptionsFor(s)]}
+          options={[
+            [
+              'inherit',
+              w.arranged.studio.artwork === 'manual'
+                ? 'Use book default'
+                : 'Auto · ' + imageLayoutOptionsFor(s).find(([value]) => value === layout)?.[1],
+            ],
+            ...imageLayoutOptionsFor(s),
+          ]}
           onChange={(value) => w.edit(imageLayoutChanges(s, [block.id], value as ImageLayout | 'inherit'))}
         />
       </label>

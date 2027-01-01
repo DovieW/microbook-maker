@@ -1060,6 +1060,10 @@ summary > span {
 }
 .pdfViewer .textLayer {
   user-select: text;
+  /* A stack of preloaded sheets can contain tens of thousands of text
+     spans. Keep the canvases ready and skip styling distant text when
+     opening a dialog. PDF.js sizes each layer from its page viewport. */
+  content-visibility: auto;
 }
 .pdfViewer .textLayer .highlight {
   background: #70bb9980;

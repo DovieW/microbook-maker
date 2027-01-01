@@ -83,7 +83,7 @@ test('generated contents stay at the front and can be excluded from the Contents
   const render = await ready(page, request);
   expect(render.settings.rich.contents).toBe('none');
 });
-test('Rich defaults produce contents, bookmarks, full URLs, linked notes and exact destinations', async ({
+test('Rich books omit notes and print references by default and restore them on request', async ({
   page,
   request,
 }) => {
@@ -91,7 +91,25 @@ test('Rich defaults produce contents, bookmarks, full URLs, linked notes and exa
   await page
     .getByLabel('Import book', { exact: true })
     .setInputFiles({ name: 'rich.epub', mimeType: 'application/epub+zip', buffer: richFixture() });
+  const initial = await ready(page, request);
+  expect(initial.settings.rich).toMatchObject({
+    notes: 'off',
+    urls: 'hidden',
+    internalReferences: false,
+    clickableLinks: true,
+  });
+  const text = initial.result.cells.map((cell: { printedText: string }) => cell.printedText).join(' ');
+  expect(text).not.toMatch(/NOTE-BODY|Return to reference|example\.com|\[1\]|\[Sheet /i);
+  expect(text).toContain('Later prose refers to the same note');
+  await page.getByText('Links & notes', { exact: true }).click();
+  await page.getByLabel('Note placement', { exact: true }).click();
+  await page.getByRole('option', { name: 'After section' }).click();
+  await page.getByLabel('Printed URLs', { exact: true }).click();
+  await page.getByRole('option', { name: 'After link text' }).click();
+  await page.getByLabel('Print internal link locations').check();
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
   const render = await ready(page, request);
+  expect(render.id).not.toBe(initial.id);
   expect(render.settings.rich.contents).toBe('compact');
   expect(render.result.destinations).toBeDefined();
   expect(render.result.coverage.complete).toBe(true);
@@ -129,6 +147,7 @@ test('Rich defaults produce contents, bookmarks, full URLs, linked notes and exa
   expect(result.outline?.length).toBeGreaterThan(0);
   expect(result.links).toBeGreaterThan(0);
   expect(result.internal).toBeGreaterThan(0);
+  expect(result.text).not.toContain('Return to reference');
   expect(result.text).toContain('NOTE-BODY');
   expect(result.text.match(/NOTE-BODY/g)).toHaveLength(1);
   expect(result.text).toContain('example.com/articles?edition=1#details');

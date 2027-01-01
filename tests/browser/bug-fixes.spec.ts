@@ -1,13 +1,13 @@
 import { test, expect } from '@playwright/test';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import fs from 'node:fs/promises';
-import { ready, upload, tab, applied, preview } from './helpers';
+import { ready, upload, tab, applied, preview, jump } from './helpers';
 
-async function pdfSample() {
+async function pdfSample(pages = 32) {
   const pdf = await PDFDocument.create();
   pdf.setTitle('History download sample');
   const font = await pdf.embedFont(StandardFonts.Helvetica);
-  for (let n = 1; n <= 32; n++)
+  for (let n = 1; n <= pages; n++)
     pdf.addPage([240, 360]).drawText(`SOURCE PAGE ${n}`, { x: 20, y: 200, font, size: 16 });
   return { name: 'history.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await pdf.save()) };
 }
@@ -147,4 +147,45 @@ test('History offers a download on every book and disables it until a PDF exists
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Open tools', exact: true }).click();
   await page.screenshot({ path: '.artifacts/bug-fixes-history-mobile.png' });
+});
+
+test('preloading follows a distant jump without drawing every skipped side', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Import book', { exact: true }).setInputFiles(await pdfSample(32 * 16));
+  await ready(page);
+  const view = preview(page);
+  const drawn = (n: number) => view.locator(`.page[data-page-number="${n}"] canvas`);
+  await expect(drawn(10)).toHaveCount(1);
+  await expect(drawn(11)).toHaveCount(0);
+  await jump(page, 7);
+  await expect(drawn(13)).toHaveCount(1);
+  const seen = await view.evaluateHandle((holder) => {
+    const sides = new Set<number>();
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        if (!(record.target instanceof HTMLElement)) continue;
+        const page = record.target.closest<HTMLElement>('.page');
+        if (
+          page &&
+          Array.from(record.addedNodes).some(
+            (node) => node instanceof Element && node.matches('.canvasWrapper,canvas'),
+          )
+        )
+          sides.add(Number(page.dataset.pageNumber));
+      }
+    });
+    observer.observe(holder, { childList: true, subtree: true });
+    return { sides, observer };
+  });
+  await jump(page, 25);
+  await expect(drawn(31)).toHaveCount(1);
+  const requested = await seen.evaluate(({ sides, observer }) => {
+    observer.disconnect();
+    return [...sides];
+  });
+  expect(requested).toContain(31);
+  expect(requested.filter((n) => n >= 15 && n < 22)).toEqual([]);
+  await jump(page, 1);
+  await expect(drawn(1)).toHaveCount(1);
+  await expect(view.locator('.page[data-page-number="1"] .textLayer span').first()).toBeVisible();
 });

@@ -1,3 +1,5 @@
+import { balanceBeforeFigures } from './balance';
+import { installSymbols, installType } from './typefaces';
 import { prepareRichContent } from '../../core/src/rich-content.ts';
 import { prepareWithSegments, layoutWithLines } from '@chenglou/pretext';
 import type { BookDocument, RenderSettings, RenderResult, Block, Inline, CellMap } from '@microbook/core';
@@ -12,8 +14,13 @@ import {
   imageRotationForBlock,
   bookletGeometry,
   imposeBooklet,
+  gridSlots,
+  cellFrame,
+  fitType,
+  resolveArtwork,
 } from '@microbook/core';
 
+class OverBudget extends Error {}
 let activeDocument = '';
 const preparations = new Map<string, ReturnType<typeof prepareWithSegments>>();
 async function layoutBook(payload: {
@@ -22,9 +29,12 @@ async function layoutBook(payload: {
   assetBase: string;
   fontStack: string;
   printedAt?: string;
+  cellLimit?: number;
+  resources?: Map<string, Promise<string>>;
   positionLabels?: Record<number, string>;
 }) {
-  const { document: book, assetBase, fontStack } = payload;
+  const { document: book, assetBase } = payload;
+  const fontStack = '"MicroBook Symbols", ' + payload.fontStack;
   const booklet = payload.settings.printFormat === 'booklet';
   const s = booklet
     ? {
@@ -37,6 +47,9 @@ async function layoutBook(payload: {
       }
     : payload.settings;
   const geometry = bookletGeometry(s);
+  const { columns, rows } = s.studio;
+  const perSide = columns * rows;
+  const slots = gridSlots(s.studio, s.readingOrder);
   if (activeDocument !== book.id) {
     preparations.clear();
     activeDocument = book.id;
@@ -44,22 +57,20 @@ async function layoutBook(payload: {
   document.body.replaceChildren();
   document.body.classList.add('measuring');
   const style = document.createElement('style');
-  style.textContent = `@page{size:Letter portrait;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0}body{font-family:${fontStack};font-size:${s.fontSizePx}px;color:#000} .page{width:816px;height:1056px;position:relative;break-after:page;overflow:hidden;background:white}.page:last-child{break-after:auto}.cell{position:absolute;overflow:hidden;padding:0 2px}.flow{height:100%;overflow:visible;text-align:justify;text-align-last:left;line-height:${s.lineHeight}}p,blockquote,pre,li,h1,h2,h3,h4,h5,h6{margin:0;padding:0;font-size:1em;line-height:${s.lineHeight};overflow-wrap:anywhere}body.measuring p{ text-align:left!important;text-align-last:left!important }p{text-align:justify;text-align-last:left;text-indent:${s.paragraphIndentEm}em;margin-bottom:${s.paragraphStyle === 'spaced' ? s.lineHeight : s.paragraphGapEm}em}h1,h2,h3,h4,h5,h6{text-align:left;text-align-last:left;font-weight:700;font-size:${s.headingScale}em;line-height:1.05;margin:0.2em 0 0.1em}blockquote{font-style:italic}pre{white-space:pre-wrap;font-family:monospace;text-align:left;text-align-last:left}table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:1em;line-height:${s.lineHeight}}td{border:0.4px solid #000;padding:1px;overflow-wrap:anywhere}img{display:block;object-fit:contain;margin:0 auto}hr{border:0;border-top:0.5px solid #000;margin:0.4em 15%}.book-header{overflow-wrap:anywhere;text-align:left;font-size:1.4em;font-weight:700;line-height:1.05;margin-bottom:0.4em}.list-item[data-marker]:before{content:attr(data-marker);}.source-page{font-size:.8em;color:#000;text-align:right;line-height:1}.book-author{font-size:0.7em;font-weight:400;margin-top:0.15em}`;
+  style.textContent = `@page{size:Letter portrait;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0}body{font-family:${fontStack};font-size:${s.fontSizePx}px;color:#000} .page{contain:layout style;width:816px;height:1056px;position:relative;break-after:page;overflow:hidden;background:white}.page:last-child{break-after:auto}.cell{contain:layout style;position:absolute;overflow:hidden;padding:0 2px}.flow{height:100%;overflow:visible;text-align:justify;text-align-last:left;line-height:${s.lineHeight}}p,blockquote,pre,li,h1,h2,h3,h4,h5,h6{margin:0;padding:0;font-size:1em;line-height:${s.lineHeight};overflow-wrap:anywhere}body.measuring p{ text-align:left!important;text-align-last:left!important }p{text-align:justify;text-align-last:left;text-indent:${s.paragraphIndentEm}em;margin-bottom:${s.paragraphStyle === 'spaced' ? s.lineHeight : s.paragraphGapEm}em}h1,h2,h3,h4,h5,h6{text-align:left;text-align-last:left;font-weight:700;font-size:${s.headingScale}em;line-height:1.05;margin:0.2em 0 0.1em}blockquote{font-style:italic}pre{white-space:pre-wrap;font-family:monospace;text-align:left;text-align-last:left}table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:1em;line-height:${s.lineHeight}}td{border:0.4px solid #000;padding:1px;overflow-wrap:anywhere}img{display:block;object-fit:contain;margin:0 auto}hr{border:0;border-top:0.5px solid #000;margin:0.4em 15%}.book-header{overflow-wrap:anywhere;text-align:left;font-size:1.4em;font-weight:700;line-height:1.05;margin-bottom:0.4em}.list-item[data-marker]:before{content:attr(data-marker);}.source-page{font-size:.8em;color:#000;text-align:right;line-height:1}.book-author{font-size:0.7em;font-weight:400;margin-top:0.15em}`;
   document.head.querySelectorAll('style').forEach((e) => e.remove());
+  style.textContent += `
+    .flow, p {text-align:${s.studio.alignment}}
+    body {font-weight:${s.studio.weight === 'medium' ? 500 : 400};letter-spacing:${s.studio.trackingEm}em}
+    .flow {overflow-wrap:anywhere}
+  `;
   document.head.append(style);
+  if (symbolsInMetadata(book) || book.blocks.some((block) => symbolPattern.test(bookBlockText(block))))
+    await installSymbols();
+  await installType(s.fontFamily, s.studio.weight === 'medium');
   await document.fonts.ready;
-  const margin = (s.marginMm * 96) / 25.4;
-  const cellWidth = booklet ? geometry.width / 0.75 : (816 - margin * 2) / 4;
-  const cellHeight = booklet ? geometry.height / 0.75 : (1056 * 0.997 - margin * 2) / 4;
-  const borderless = !booklet && s.borderStyle === 'none';
-  // Tight line boxes can be shorter than their glyphs. Reserve room for the ink
-  // before pagination so clipping at a cell edge cannot shave off a line.
-  const verticalInset = Math.max(
-    borderless ? 2 : 0,
-    s.lineHeight < 1 ? Math.ceil((s.fontSizePx * (1.25 - s.lineHeight)) / 2) : 0,
-  );
-  const sideInset = borderless ? 3 : 2;
-  const halfFoldGap = (s.foldGapMm * 96) / 25.4 / 2;
+  const cellWidth = booklet ? geometry.width / 0.75 : 816 / columns;
+  const cellHeight = booklet ? geometry.height / 0.75 : 1056 / rows;
   if (booklet)
     style.textContent += `@page{size:${cellWidth}px ${cellHeight}px;margin:0}.page{width:${cellWidth}px;height:${cellHeight}px}.booklet-footer{position:absolute;left:3mm;right:3mm;bottom:1mm;display:flex;justify-content:space-between;font-size:5px;line-height:1;white-space:nowrap}`;
   if (booklet)
@@ -79,12 +90,15 @@ async function layoutBook(payload: {
   let cacheHits = 0;
   let cacheMisses = 0;
   const preparedContent = prepareRichContent(book, s);
-  const selected = [...preparedContent.blocks];
+  const selected = preparedContent.blocks.filter((block) => !booklet || block.id !== 'generated-toc-help');
+  const navigationById = new Map(preparedContent.navigation.map((n) => [n.blockId, n]));
+  const assetsById = new Map(book.assets.map((asset) => [asset.id, asset]));
   if (s.rich.openingImageOrder === 'image-first') {
     let insertion = 0;
     while (
       insertion < selected.length &&
-      (selected[insertion].kind === 'image' || selected[insertion].captionFor === selected[insertion - 1]?.id)
+      (selected[insertion].kind === 'image' ||
+        (insertion > 0 && selected[insertion].captionFor === selected[insertion - 1]?.id))
     )
       insertion++;
     const firstHeading = selected.findIndex((block, index) => index >= insertion && block.kind === 'heading');
@@ -148,13 +162,9 @@ async function layoutBook(payload: {
       completed: completedBlocks,
       total: selected.length,
       unit: 'blocks',
-      sides: Math.ceil(maps.length / 16),
+      sides: Math.ceil(maps.length / (booklet ? 1 : perSide)),
     });
   };
-  const slots =
-    s.readingOrder === 'quadrants'
-      ? [0, 1, 4, 5, 2, 3, 6, 7, 8, 9, 12, 13, 10, 11, 14, 15]
-      : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
   const makeSheetHeader = () => {
     const element = document.createElement('div');
     element.className = 'sheet-header';
@@ -177,15 +187,17 @@ async function layoutBook(payload: {
     return { element, count, details };
   };
   function createCell(index: number) {
+    if (payload.cellLimit !== undefined && index >= payload.cellLimit) throw new OverBudget();
     reportProgress();
-    if (booklet || index % 16 === 0) {
+    if (booklet || index % perSide === 0) {
       page = document.createElement('div');
       page.className = 'page';
       document.body.append(page);
     }
-    const slot = slots[index % 16];
-    const x = booklet ? 0 : margin + (slot % 4) * cellWidth;
-    const y = booklet ? 0 : margin + Math.floor(slot / 4) * cellHeight;
+    const slot = slots[index % perSide];
+    const frame = cellFrame(s, slot);
+    const x = booklet ? 0 : frame.x,
+      y = booklet ? 0 : frame.y;
     const cell = document.createElement('div');
     cell.className = 'cell';
     Object.assign(cell.style, {
@@ -193,7 +205,7 @@ async function layoutBook(payload: {
       top: `${y}px`,
       width: `${cellWidth}px`,
       height: `${cellHeight}px`,
-      padding: `${verticalInset}px ${sideInset}px`,
+      padding: `${frame.top}px ${frame.right}px ${frame.bottom}px ${frame.left}px`,
     });
     if (booklet) {
       const inset = (3 * 96) / 25.4;
@@ -209,30 +221,15 @@ async function layoutBook(payload: {
       footer.innerHTML = `<span>${index + 1}</span><span class="assembly-label"></span>`;
       page.append(footer);
     }
-    if (s.borderStyle !== 'none') {
-      if (slot % 4 < 3) cell.style.borderRight = `1px ${s.borderStyle} black`;
-      if (slot >= 4) cell.style.borderTop = `1px ${s.borderStyle} black`;
-    }
-    if (s.foldGaps) {
-      const verticalGap = `${Math.max(verticalInset, halfFoldGap).toFixed(3)}px`;
-      const horizontalGap = `${Math.max(sideInset, halfFoldGap).toFixed(3)}px`;
-      const row = Math.floor(slot / 4);
-      const topGap = s.foldGapEveryRow ? row > 0 : row === 2;
-      const bottomGap = s.foldGapEveryRow ? row < 3 : row === 1;
-      if (topGap) cell.style.paddingTop = verticalGap;
-      if (bottomGap) cell.style.paddingBottom = verticalGap;
-      if (slot % 4 === 1) cell.style.paddingRight = horizontalGap;
-      if (slot % 4 === 2) cell.style.paddingLeft = horizontalGap;
-    }
     const flow = document.createElement('div');
     flow.className = 'flow';
     // A first heading's top margin must stay inside the measured cell. Collapsing it
     // through this container moves the whole 100%-height flow below its clipping edge.
     flow.style.display = 'flow-root';
     cell.dataset.slot = String(slot);
-    const needsSheetHeader = s.rich.sheetHeaders === 'every' && index > 0 && index % 32 === 0;
+    const needsSheetHeader = s.rich.sheetHeaders === 'every' && index > 0 && index % (perSide * 2) === 0;
     const needsPositionHeader =
-      s.readingOrder === 'quadrants' ? [0, 2, 8, 10].includes(slot) : slot % 4 === 0;
+      s.readingOrder === 'quadrants' ? [0, 2, 8, 10].includes(slot) : slot % columns === 0;
     if (needsSheetHeader) {
       const sheetHeader = makeSheetHeader();
       sheetHeaders.set(index, sheetHeader);
@@ -241,6 +238,9 @@ async function layoutBook(payload: {
       const position = document.createElement('span');
       position.className = 'cell-position';
       // A following layout pass fits the final label when its measured width changes.
+      // Simple position labels have a stable footprint. They no longer require a
+      // second layout of the entire book just to insert final percentages.
+      if (!s.rich.chapterHeaders && s.rich.pageReferences !== 'headers') position.style.width = '13ch';
       position.textContent = payload.positionLabels?.[index] || '0a / 0 · 0%';
       positionHeaders[index] = position;
       flow.append(position);
@@ -251,7 +251,7 @@ async function layoutBook(payload: {
     maps.push({
       index,
       slot: booklet ? undefined : slot,
-      page: booklet ? index : Math.floor(index / 16),
+      page: booklet ? index : Math.floor(index / perSide),
       x: x * 0.75,
       y: y * 0.75,
       width: cellWidth * 0.75,
@@ -264,22 +264,27 @@ async function layoutBook(payload: {
   function ensureCellsThrough(index: number) {
     while (maps.length <= index) createCell(maps.length);
   }
+  const fullCells = new Set<number>();
   function nextCell() {
     do {
       current++;
       ensureCellsThrough(current);
-    } while (maps[current].continuationOf !== undefined);
+    } while (maps[current].continuationOf !== undefined || maps[current].span || fullCells.has(current));
     return flows[current];
   }
   function spreadIndices(index: number, count: 2 | 4): number[] | undefined {
-    const slot = slots[index % 16];
-    if (count === 2 && (s.readingOrder === 'quadrants' ? slot % 2 === 1 : slot % 4 === 3)) return;
-    // Four-cell images occupy one physical quadrant, regardless of reading order.
-    if (count === 4 && (slot % 2 !== 0 || Math.floor(slot / 4) % 2 !== 0)) return;
-    const physical = count === 4 ? [slot, slot + 1, slot + 4, slot + 5] : [slot, slot + 1];
-    const base = Math.floor(index / 16) * 16;
+    const slot = slots[index % perSide];
+    const col = slot % columns,
+      row = Math.floor(slot / columns);
+    if (col + 1 >= columns || (s.readingOrder === 'quadrants' && col % 2 === 1)) return;
+    // Anchor large illustrations to folded quadrants on even grids.
+    if (count === 4 && (row + 1 >= rows || (columns % 2 === 0 && col % 2) || (rows % 2 === 0 && row % 2)))
+      return;
+    const physical = count === 4 ? [slot, slot + 1, slot + columns, slot + columns + 1] : [slot, slot + 1];
+    const base = Math.floor(index / perSide) * perSide;
     const indices = physical.map((part) => base + slots.indexOf(part));
-    if (indices.some((part) => part < index || maps[part]?.continuationOf !== undefined)) return;
+    if (indices.some((part) => part < index || maps[part]?.continuationOf !== undefined || maps[part]?.span))
+      return;
     return indices;
   }
   let flow = nextCell();
@@ -290,9 +295,7 @@ async function layoutBook(payload: {
   title.textContent = book.metadata.title;
   const byline = document.createElement('div');
   byline.className = 'book-byline';
-  byline.textContent = [book.metadata.author, book.metadata.year, book.metadata.series]
-    .filter(Boolean)
-    .join(' · ');
+  byline.textContent = authorLine(book);
   const stats = document.createElement('div');
   stats.className = 'book-stats';
   const words = wordCount(preparedContent.source.map(bookBlockText).join('\n\n'));
@@ -312,24 +315,24 @@ async function layoutBook(payload: {
     formatMinutes(minutes),
   );
   if (s.rich.printDate) {
-    const printed = new Date(payload.printedAt || Date.now()).toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      timeZone: 'UTC',
-    });
-    stats.append(' · Printed ', printed);
+    const stamp = document.createElement('span');
+    stamp.className = 'print-date';
+    stamp.textContent = printDate(payload.printedAt);
+    stats.append(stamp);
   }
   header.append(title);
-  if (byline.textContent) header.append(byline);
-  header.append(stats);
+  if (byline.textContent && s.studio.header !== 'title') header.append(byline);
+  if (s.studio.header === 'full') header.append(stats);
   const headerStyle = document.createElement('style');
   headerStyle.textContent = `.book-header{font-size:1em;font-weight:400;line-height:1.15;border:0;border-bottom:.8px solid #000;padding:1px 1px 4px;margin:0 0 3px;display:flow-root;text-align:left;text-align-last:left}.book-title{font-size:2.21em;line-height:1.05;font-weight:700;letter-spacing:-.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.book-byline{font-size:.9em;margin-top:.2em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.book-stats{font-size:.72em;line-height:1.25;margin-top:.45em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}.sheet-header{border-bottom:.7px solid #000;padding:1px 1px 3px;margin:0 0 3px;text-align:left;text-align-last:left;line-height:1.15}.sheet-header-line{display:flex;gap:.35em;align-items:baseline}.sheet-header-title,.sheet-header-count,.sheet-header-separator{font-size:1.495em}.sheet-header-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sheet-header-count,.sheet-header-separator{flex:none}.sheet-header-count{font-variant-numeric:tabular-nums}.sheet-header-details{margin-top:.2em;font-size:.72em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}.source-page{text-align:left}.image-group{display:flow-root}`;
+  if (s.studio.header !== 'full')
+    headerStyle.textContent +=
+      '.book-title{font-size:1.5em}.book-header{padding-bottom:2px;margin-bottom:2px}';
   document.head.append(headerStyle);
   const headingStyle = document.createElement('style');
   headingStyle.textContent = `
     .literary-heading {
-      font-family:${fontStacks['times-new-roman']};
+      font-family:${s.studio.headingFace === 'body' ? fontStack : '"MicroBook Symbols", ' + fontStacks['times-new-roman']};
       font-size:${s.headingScale}em;
       font-style:italic;
       font-weight:700;
@@ -352,6 +355,9 @@ async function layoutBook(payload: {
       margin-bottom:.1em;
     }
     .literary-heading .heading-title {display:block}
+    /* Hanging markers normally sit in the list's left padding. A floated
+       progress label consumes that padding on the first line of a cell. */
+    .cell-position + .list-item[data-marker] {text-indent:0!important}
     .cell-position {float:left;width:auto;max-width:45%;overflow:hidden;text-overflow:ellipsis;height:${s.fontSizePx * s.lineHeight}px;margin-right:.4em;font-size:1em;font-style:italic;line-height:${s.lineHeight};text-align:left;text-align-last:left;white-space:nowrap;color:#000;font-variant-numeric:tabular-nums}
   `;
   document.head.append(headingStyle);
@@ -440,7 +446,7 @@ async function layoutBook(payload: {
   let awaitingDropCap = false;
   const blockTextForToc = (block: Block) => block.inlines.map((i) => i.text).join('');
   function makeBlock(block: Block) {
-    const navEntry = preparedContent.navigation.find((n) => n.blockId === block.id);
+    const navEntry = navigationById.get(block.id);
     const tag =
       block.kind === 'heading'
         ? s.rich.bookmarks
@@ -457,6 +463,10 @@ async function layoutBook(payload: {
               : 'p';
     const node = document.createElement(tag);
     node.dataset.block = block.id;
+    if (block.note) {
+      node.classList.add('note');
+      node.style.fontSize = s.rich.noteScale + 'em';
+    }
     if (block.generated) node.dataset.generated = 'true';
     if (block.kind === 'heading' && tag === 'div') {
       node.style.fontWeight = '700';
@@ -509,7 +519,8 @@ async function layoutBook(payload: {
     } else appendInlines(node, block.inlines);
     if (block.kind === 'heading' && s.rich.headingFonts === 'publisher' && block.publisherFont) {
       const family = loadedFonts.get(block.publisherFont.toLowerCase());
-      if (family) node.style.fontFamily = `"${family}", ${fontStacks['times-new-roman']}`;
+      if (family)
+        node.style.fontFamily = `"${family}", "MicroBook Symbols", ${fontStacks['times-new-roman']}`;
     }
     const headingText = node.textContent || '';
     const numericLabel =
@@ -632,6 +643,7 @@ async function layoutBook(payload: {
     consumed.set(block.id, start + text.length);
   }
   const placedCaptions = new Set<string>();
+  const linkedPictures = new Map<HTMLImageElement, string>();
   let pendingLabels: Block[] = [];
   function labelNodes() {
     return pendingLabels.map((block) => {
@@ -645,6 +657,24 @@ async function layoutBook(payload: {
     for (const label of pendingLabels) register(label, '');
     pendingLabels = [];
   }
+  let lastYield = performance.now();
+  let lastFigure = -1;
+  const lastText = selected.findLastIndex(
+    (b) => !b.captionFor && !b.pageLabel && !['image', 'separator'].includes(b.kind),
+  );
+  // A run of charts may have a caption after each image. Look ahead only to
+  // prose before the next heading, without moving or reversing any figures.
+  const proseAhead = new Set<number>();
+  let withinPassage = false;
+  for (let i = selected.length - 1; i >= 0; i--) {
+    const b = selected[i];
+    if (b.kind === 'heading' || b.pageLabel || b.kind === 'separator') withinPassage = false;
+    else if (b.kind === 'image') {
+      if (withinPassage) proseAhead.add(i);
+    } else if (!b.captionFor) withinPassage = true;
+  }
+  // An all-illustration book still needs its title on the opening side.
+  if (lastText < 0) ensureHeader();
   for (let blockIndex = 0; blockIndex < selected.length; blockIndex++) {
     const block = selected[blockIndex];
     completedBlocks = blockIndex;
@@ -663,44 +693,11 @@ async function layoutBook(payload: {
       flow = nextCell();
       spreadFull = false;
     }
-    if (
-      block.kind === 'image' &&
-      s.rich.openingImageOrder === 'text-first' &&
-      !pendingLabels.length &&
-      ['cell', 'two-cells', 'four-cells'].includes(imageLayoutForBlock(s, block.id))
-    ) {
-      const occupied = Array.from(flow.children).some((child) => !child.classList.contains('cell-position'));
-      let targetIndex = current + (occupied ? 1 : 0);
-      while (maps[targetIndex]?.continuationOf !== undefined) targetIndex++;
-      const count = imageLayoutForBlock(s, block.id) === 'four-cells' ? 4 : 2;
-      const layout = imageLayoutForBlock(s, block.id);
-      const lastContent = flow.lastElementChild;
-      const remaining =
-        flow.getBoundingClientRect().bottom -
-        (lastContent?.getBoundingClientRect().bottom ?? flow.getBoundingClientRect().top);
-      const cannotStartSpread =
-        layout === 'cell'
-          ? occupied && remaining > s.fontSizePx * s.lineHeight * 3
-          : !spreadIndices(targetIndex, count);
-      let captionCount = 0;
-      while (selected[blockIndex + 1 + captionCount]?.captionFor === block.id) captionCount++;
-      const nextText = selected.findIndex(
-        (candidate, index) =>
-          index > blockIndex + captionCount &&
-          !selected.slice(blockIndex + 1, index + 1).some((b) => b.kind === 'heading') &&
-          !candidate.pageLabel &&
-          !candidate.captionFor &&
-          candidate.kind !== 'image' &&
-          candidate.kind !== 'separator',
-      );
-      if (cannotStartSpread && nextText > blockIndex) {
-        const nextTextId = selected[nextText].id;
-        const bundle = selected.splice(blockIndex, 1 + captionCount);
-        const destination = selected.findIndex((candidate) => candidate.id === nextTextId);
-        selected.splice(destination + 1, 0, ...bundle);
-        blockIndex--;
-        continue;
-      }
+    // A short final paragraph can end before the figures we reserved. Start
+    // the next chapter after those figures, including any attached credits.
+    if (block.kind === 'heading' && current < lastFigure) {
+      current = lastFigure;
+      flow = maps[current].span || fullCells.has(current) ? nextCell() : flows[current];
     }
     if (block.kind === 'separator') {
       const line = document.createElement(block.pageLabel ? 'div' : 'hr');
@@ -719,7 +716,7 @@ async function layoutBook(payload: {
     }
     if (block.kind === 'image') {
       if (!s.includeImages) continue;
-      const asset = book.assets.find((a) => a.id === block.assetId);
+      const asset = assetsById.get(block.assetId!);
       if (!asset) throw new Error(`Missing image ${block.assetId}`);
       const img = document.createElement('img');
       const output = s.imageOutputOverrides?.[block.id] ??
@@ -730,18 +727,33 @@ async function layoutBook(payload: {
       else {
         // Embed the exact cached output. Reusing an image URL with different output
         // queries can fail decode in the warm Chromium print page.
-        const response = await fetch(imageUrl);
-        if (!response.ok)
-          throw new Error(`Could not prepare image ${asset.id}. Try Original color or retry.`);
-        const blob = await response.blob();
-        img.src = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result as string);
-          reader.onerror = () => reject(new Error(`Could not read image ${asset.id}`));
-          reader.readAsDataURL(blob);
-        });
+        let resource = payload.resources?.get(imageUrl);
+        if (!resource) {
+          resource = fetch(imageUrl).then(async (response) => {
+            if (!response.ok)
+              throw new Error(`Could not prepare image ${asset.id}. Try Original color or retry.`);
+            const blob = await response.blob();
+            return new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result as string);
+              reader.onerror = () => reject(new Error(`Could not read image ${asset.id}`));
+              reader.readAsDataURL(blob);
+            });
+          });
+          payload.resources?.set(imageUrl, resource);
+        }
+        img.src = await resource;
       }
       img.alt = asset.alt;
+      if (s.rich.clickableLinks && block.linkedHref) {
+        if (block.linkedTargetKey) linkedPictures.set(img, '#destination-' + block.linkedTargetKey);
+        else if (/^(https?:|mailto:|tel:|\/\/)/i.test(block.linkedHref))
+          linkedPictures.set(
+            img,
+            block.linkedHref.startsWith('//') ? 'https:' + block.linkedHref : block.linkedHref,
+          );
+      }
+      if (asset.mediaType === 'image/svg+xml') img.dataset.vector = 'true';
       try {
         await img.decode();
       } catch {
@@ -808,18 +820,27 @@ async function layoutBook(payload: {
       }
       if (layout === 'two-cells' || layout === 'four-cells') {
         const count = layout === 'four-cells' ? 4 : 2;
-        // Reserve physical slots without consuming intervening text cells in row order.
+        // Reserve a whole rectangle, then resume at the text cursor. A row end
+        // or a running title no longer forces every intervening cell to stay empty.
+        const cursor = current;
+        const occupied = Array.from(flow.children).some(
+          (child) => !child.matches('.cell-position,.sheet-header,.book-header'),
+        );
+        let candidate = Math.max(cursor + Number(occupied), lastFigure + 1);
         let indices: number[] | undefined;
-        for (;;) {
-          if (Array.from(flow.children).some((child) => !child.classList.contains('cell-position'))) {
-            flow = nextCell();
-            continue;
+        while (!(indices = spreadIndices(candidate, count))) candidate++;
+        ensureCellsThrough(Math.max(...indices));
+        const resume =
+          s.rich.openingImageOrder !== 'source' &&
+          blockIndex < lastText &&
+          candidate > cursor &&
+          (!occupied || candidate > cursor + 1 || s.rich.openingImageOrder === 'text-first');
+        if (!resume)
+          for (let i = cursor + Number(occupied); i < candidate; i++) {
+            if (!maps[i].span && maps[i].continuationOf === undefined) maps[i].blank = true;
           }
-          indices = spreadIndices(current, count);
-          if (indices) break;
-          maps[current].blank = true;
-          flow = nextCell();
-        }
+        current = lastFigure = candidate;
+        flow = flows[current];
         const first = current;
         const owner = flow;
         imagePosition(owner);
@@ -832,7 +853,7 @@ async function layoutBook(payload: {
           cell.style.paddingBottom = getComputedStyle(lastCell).paddingBottom;
         }
         cell.style.paddingRight = getComputedStyle(lastCell).paddingRight;
-        cell.style.borderRight = lastCell.style.borderRight;
+
         maps[first].span = count;
         for (const index of indices!.slice(1)) {
           const continuation = flows[index].parentElement!;
@@ -895,6 +916,10 @@ async function layoutBook(payload: {
         if (captionNode) content.append(captionNode);
         group.replaceChildren(content);
         owner.append(group);
+        // Let the first illustration share a running title. Reserving a whole
+        // header cell can waste the following cell as well in an image gallery.
+        const available = owner.getBoundingClientRect().bottom - group.getBoundingClientRect().top;
+        group.style.height = `${available}px`;
         const size = () => {
           const captionHeight = captionNode?.parentElement === content ? captionNode.offsetHeight : 0;
           const reserve = 2 * Math.max(captionHeight, labelsBox.offsetHeight) + 2;
@@ -916,9 +941,28 @@ async function layoutBook(payload: {
         registerLabels();
         register(block, '');
         if (captionNode?.parentElement === content) registerCaptions();
-        flow = owner;
-        spreadFull = true;
+        const returnToText = resume && (!captionNode || captionNode.parentElement === content);
+        if (returnToText) current = cursor;
+        flow = flows[current];
+        spreadFull = !returnToText;
         continue;
+      }
+      // Put full illustrations in their own cells in source order, then
+      // continue the paragraph in the available space before (and below) them.
+      const cursor = current;
+      const tail = flow.lastElementChild;
+      const resume =
+        layout === 'cell' &&
+        s.rich.openingImageOrder === 'text-first' &&
+        proseAhead.has(blockIndex) &&
+        !pendingLabels.length &&
+        maps[cursor].blockIds.length > 0 &&
+        tail &&
+        flow.getBoundingClientRect().bottom - tail.getBoundingClientRect().bottom >=
+          3 * s.fontSizePx * s.lineHeight;
+      if (layout === 'cell' && current <= lastFigure) {
+        current = lastFigure;
+        flow = nextCell();
       }
       while (
         layout === 'cell' &&
@@ -970,10 +1014,25 @@ async function layoutBook(payload: {
         sizeImage();
       } // Long captions continue through the normal paragraph compositor.
       if (!fit(group)) throw new Error(`Illustration cannot fit: ${block.source}`);
-      if (layout === 'cell' && s.fillImageSpace === false) spreadFull = true;
+      if (
+        layout === 'cell' &&
+        (s.fillImageSpace === false ||
+          flow.getBoundingClientRect().bottom - group.getBoundingClientRect().bottom <
+            s.fontSizePx * s.lineHeight)
+      )
+        spreadFull = true;
       registerLabels();
       register(block, '');
       if (captionNode?.parentElement === group) registerCaptions();
+      if (layout === 'cell') {
+        lastFigure = current;
+        if (resume && cursor < current && (!captionNode || captionNode.parentElement === group)) {
+          if (spreadFull) fullCells.add(current);
+          spreadFull = false;
+          current = cursor;
+          flow = flows[current];
+        }
+      }
       continue;
     }
     const original = makeBlock(block);
@@ -1023,8 +1082,9 @@ async function layoutBook(payload: {
       block.kind === 'heading' &&
       original.getBoundingClientRect().bottom +
         (parseFloat(getComputedStyle(original).marginBottom) || 0) +
-        s.fontSizePx * s.lineHeight >
-        flow.getBoundingClientRect().bottom
+        s.fontSizePx * s.lineHeight * s.studio.headingLines >
+        flow.getBoundingClientRect().bottom &&
+      flow.querySelector(':scope > :not(.cell-position):first-child') !== original
     ) {
       original.remove();
       flow = nextCell();
@@ -1067,7 +1127,8 @@ async function layoutBook(payload: {
         let hi = options.length - 1;
         const test = (end: number) => {
           const node = fragment(original, start, end);
-          if (end < text.length && justifyContinuation) node.style.textAlignLast = 'justify';
+          if (end < text.length && justifyContinuation && s.studio.alignment === 'justify')
+            node.style.textAlignLast = 'justify';
           flow.append(node);
           const ok = fit(node);
           node.remove();
@@ -1116,15 +1177,17 @@ async function layoutBook(payload: {
         }
         if (!best) throw new Error(`Content cannot fit in a cell: ${block.source}`);
         const part = fragment(original, start, best);
-        if (best < text.length && justifyContinuation) part.style.textAlignLast = 'justify';
+        if (best < text.length && justifyContinuation && s.studio.alignment === 'justify')
+          part.style.textAlignLast = 'justify';
         flow.append(part);
         register(block, text.slice(start, best));
         start = best;
         if (start < text.length) flow = nextCell();
       }
     }
-    if (blockIndex % 24 === 0) {
+    if (performance.now() - lastYield > (window.parent === window ? 160 : 35)) {
       await new Promise((r) => setTimeout(r, 0));
+      lastYield = performance.now();
     }
   }
   ensureHeader();
@@ -1133,6 +1196,25 @@ async function layoutBook(payload: {
     flow.append(...labelNodes());
     registerLabels();
   }
+  if (!booklet && s.rich.openingImageOrder !== 'source')
+    balanceBeforeFigures(maps, flows, selected, renderedSources, fragment, s.studio.alignment === 'justify');
+  // A slot skipped by a wide figure should not print a position marker by itself.
+  for (const map of maps) {
+    if (
+      map.continuationOf === undefined &&
+      !map.blockIds.length &&
+      !flows[map.index].querySelector('.book-header')
+    ) {
+      map.blank = true;
+      positionHeaders[map.index]?.remove();
+      delete positionHeaders[map.index];
+    }
+  }
+  const blockCells = new Map<string, CellMap>();
+  for (const cell of maps) {
+    if (cell.continuationOf !== undefined) continue;
+    for (const id of cell.blockIds) if (!blockCells.has(id)) blockCells.set(id, cell);
+  }
   const destinations: Record<string, { page: number; x: number; y: number; cell: number }> = {};
   for (const node of document.querySelectorAll<HTMLElement>('[data-block]')) {
     const id = node.dataset.block!;
@@ -1140,12 +1222,12 @@ async function layoutBook(payload: {
     const sheet = node.closest<HTMLElement>('.page')!;
     const rect = node.getBoundingClientRect(),
       bounds = sheet.getBoundingClientRect();
-    const cell = maps.find((m) => m.blockIds.includes(id));
+    const cell = blockCells.get(id);
     if (!cell) continue;
     node.id = 'destination-' + id;
     destinations[id] = {
       page: cell.page,
-      cell: booklet ? cell.index + 1 : (cell.slot ?? cell.index % 16) + 1,
+      cell: booklet ? cell.index + 1 : (cell.slot ?? cell.index % perSide) + 1,
       x: (rect.left - bounds.left) * 0.75,
       y: (rect.top - bounds.top) * 0.75,
     };
@@ -1208,7 +1290,7 @@ async function layoutBook(payload: {
       img.src = canvas.toDataURL('image/png');
       await img.decode();
     }
-  const totalSheets = booklet ? imposeBooklet(maps.length, s).sheets : Math.ceil(maps.length / 32);
+  const totalSheets = booklet ? imposeBooklet(maps.length, s).sheets : Math.ceil(maps.length / (perSide * 2));
   sheetsValue.textContent = String(booklet ? imposeBooklet(maps.length, s).pageCount : totalSheets);
   if (booklet && s.booklet.assemblyLabels) {
     const imposition = new Map(imposeBooklet(maps.length, s).placements.map((p) => [p.pageNumber, p]));
@@ -1217,6 +1299,15 @@ async function layoutBook(payload: {
       node.querySelector('.assembly-label')!.textContent =
         `S${placement.signature} · Piece ${placement.piece}`;
     });
+  }
+  const contextById = new Map<string, { chapter?: Block; pageLabel?: string }>();
+  if (s.rich.chapterHeaders || s.rich.pageReferences === 'headers') {
+    let chapter: Block | undefined, pageLabel: string | undefined;
+    for (const b of selected) {
+      if (b.headingKind === 'chapter') chapter = b;
+      if (b.pageLabel) pageLabel = b.pageLabel;
+      contextById.set(b.id, { chapter, pageLabel });
+    }
   }
   const positionLabels: Record<number, string> = {};
   let positionWidthsChanged = false;
@@ -1238,10 +1329,13 @@ async function layoutBook(payload: {
         ? Math.ceil((minutes * Math.max(0, totalReadingLength - map.readingStart)) / totalReadingLength)
         : 0;
       sheetHeader.count.textContent = `${sheet} / ${totalSheets}`;
-      sheetHeader.details.textContent = [
-        book.metadata.author || 'MicroBook',
+      sheetHeader.details.dataset.progress = [
         `${percent}% complete`,
         remainingMinutes ? `about ${formatMinutes(remainingMinutes)} left` : 'complete',
+      ].join(' · ');
+      sheetHeader.details.textContent = [
+        book.metadata.author || 'MicroBook',
+        sheetHeader.details.dataset.progress,
       ].join(' · ');
       map.sheetLabel = sheetHeader.element.textContent || '';
       const headerRect = sheetHeader.element.getBoundingClientRect();
@@ -1258,12 +1352,9 @@ async function layoutBook(payload: {
       const side = `${Math.floor(map.page / 2) + 1}${map.page % 2 ? 'b' : 'a'}`;
       const percent = totalReadingLength ? Math.floor((map.readingStart / totalReadingLength) * 100) : 0;
       const firstId = map.blockIds.find((id) => !id.startsWith('generated-'));
-      const sourceIndex = selected.findIndex((b) => b.id === firstId);
-      const before = selected.slice(0, sourceIndex + 1);
-      const chapter = before.findLast((b) => b.headingKind === 'chapter');
-      const pageLabel = before.findLast((b) => b.pageLabel)?.pageLabel;
+      const { chapter, pageLabel } = contextById.get(firstId || '') || {};
       positionHeaders[map.index].textContent =
-        `${side} / ${Math.ceil(maps.length / 32)} · ${percent}%` +
+        `${side} / ${Math.ceil(maps.length / (perSide * 2))} · ${percent}%` +
         (s.rich.chapterHeaders && chapter ? ' · ' + bookBlockText(chapter) : '') +
         (s.rich.pageReferences === 'headers' && pageLabel ? ' · p. ' + pageLabel : '');
       positionHeaders[map.index].style.overflow = 'hidden';
@@ -1278,8 +1369,14 @@ async function layoutBook(payload: {
         width: headerRect.width * 0.75,
         height: headerRect.height * 0.75,
       };
-      if (Math.abs(previousWidth - positionHeaders[map.index].getBoundingClientRect().width) > 0.05)
-        positionWidthsChanged = true;
+      const marker = positionHeaders[map.index];
+      if (marker.style.width && marker.scrollWidth <= marker.clientWidth) {
+        // Leave the measured space in the trailing margin, not in the hitbox.
+        marker.style.width = 'auto';
+        const ink = marker.getBoundingClientRect().width;
+        marker.style.marginRight = `calc(.4em + ${Math.max(0, previousWidth - ink)}px)`;
+        map.positionHeader.width = ink * 0.75;
+      } else if (Math.abs(previousWidth - headerRect.width) > 0.05) positionWidthsChanged = true;
     }
   }
   for (const map of maps)
@@ -1297,7 +1394,8 @@ async function layoutBook(payload: {
   document.body.classList.remove('measuring');
   void document.body.offsetHeight;
   const justificationMs = performance.now() - justifyStarted;
-  for (const f of flows) {
+  for (const [index, f] of flows.entries()) {
+    let used = 0;
     if (f.parentElement!.dataset.continuation !== undefined) continue;
     const bounds = f.getBoundingClientRect();
     const cell = f.parentElement!;
@@ -1315,6 +1413,7 @@ async function layoutBook(payload: {
     for (const child of Array.from(f.children)) {
       if (child.classList.contains('cell-position')) continue;
       const rect = child.getBoundingClientRect();
+      used = Math.max(used, rect.bottom - bounds.top);
       // Split inline fragments can leave an empty direct child at a cell boundary.
       // It has no box or printable ink, so it cannot overflow the cell.
       if (!rect.width && !rect.height && !child.scrollWidth && !child.scrollHeight) continue;
@@ -1330,6 +1429,7 @@ async function layoutBook(payload: {
         );
       }
     }
+    maps[index].fill = Math.max(0, Math.min(1, Math.round((100 * used) / bounds.height) / 100));
     for (const child of f.querySelectorAll(
       '.image-spread img, .image-spread p, .image-spread .source-page',
     )) {
@@ -1363,6 +1463,28 @@ async function layoutBook(payload: {
     if (normalizedText(renderedSources.get(block.id) || '') !== expected)
       throw new Error('Source coverage failed for ' + block.id);
   }
+
+  // Give Chromium an exact PDF link rectangle without changing the
+  // dimensions of the image, the caption or the surrounding prose.
+  if (!positionWidthsChanged)
+    for (const [img, href] of linkedPictures) {
+      const page = img.closest<HTMLElement>('.page');
+      if (!page || (href.startsWith('#') && !document.getElementById(href.slice(1)))) continue;
+      const rect = img.getBoundingClientRect(),
+        bounds = page.getBoundingClientRect();
+      const link = document.createElement('a');
+      link.href = href;
+      link.setAttribute('aria-label', img.alt || 'Image link');
+      Object.assign(link.style, {
+        position: 'absolute',
+        left: rect.left - bounds.left + 'px',
+        top: rect.top - bounds.top + 'px',
+        width: rect.width + 'px',
+        height: rect.height + 'px',
+      });
+      page.append(link);
+    }
+
   return {
     positionLabels,
     positionWidthsChanged,
@@ -1383,16 +1505,203 @@ async function layoutBook(payload: {
   };
 }
 
-/** Final counts can change a marker's width. Repaginate until text and marker widths agree. */
-export async function renderBook(payload: Parameters<typeof layoutBook>[0]) {
-  for (let pass = 0; pass < 8; pass++) {
-    const { positionLabels, positionWidthsChanged, ...result } = await layoutBook(payload);
-    if (!positionWidthsChanged) return result;
-    payload = { ...payload, positionLabels };
+// Guides are drawn once on top of the completed proof. Changing or hiding
+// a guide never steals space from one neighbor or changes a line break.
+function paintGuides(settings: RenderSettings, cells: CellMap[]) {
+  document.querySelectorAll('.fold-guide').forEach((node) => node.remove());
+  if (settings.printFormat === 'booklet' || settings.borderStyle === 'none') return;
+  const pages = document.querySelectorAll('.page');
+  const paths = Array<string>(pages.length).fill('');
+  const columns = settings.studio.columns;
+  // CSS borders round half-pixel offsets differently between preview and PDF.
+  // Stroke the crease itself so ink straddles the exact paper coordinate.
+  for (const map of cells) {
+    if (map.continuationOf !== undefined || map.slot === undefined) continue;
+    const x = map.x / 0.75,
+      y = map.y / 0.75;
+    const right = x + (map.width * (map.span ? 2 : 1)) / 0.75;
+    const bottom = y + (map.height * (map.span === 4 ? 2 : 1)) / 0.75;
+    if ((map.slot % columns) + (map.span ? 2 : 1) < columns)
+      paths[map.page] += 'M' + right + ' ' + y + 'V' + bottom;
+    if (map.slot >= columns) paths[map.page] += 'M' + x + ' ' + y + 'H' + right;
   }
-  throw new Error(
-    'Position headers did not settle. Turn off position headers or adjust text size and retry.',
+  pages.forEach((page, i) => {
+    if (!paths[i]) return;
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.classList.add('fold-guide');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('viewBox', '0 0 816 1056');
+    Object.assign(svg.style, {
+      position: 'absolute',
+      inset: '0',
+      width: '100%',
+      height: '100%',
+      pointerEvents: 'none',
+    });
+    const lines = document.createElementNS(svg.namespaceURI!, 'path');
+    lines.setAttribute('d', paths[i]);
+    lines.setAttribute('stroke', 'black');
+    lines.setAttribute('fill', 'none');
+    if (settings.borderStyle === 'dashed') lines.setAttribute('stroke-dasharray', '3 3');
+    if (settings.borderStyle === 'dotted') {
+      lines.setAttribute('stroke-dasharray', '0 2.5');
+      lines.setAttribute('stroke-linecap', 'round');
+    }
+    svg.append(lines);
+    page.append(svg);
+  });
+}
+
+type LayoutInput = Parameters<typeof layoutBook>[0];
+const authorLine = ({ metadata }: BookDocument) =>
+  [metadata.author, metadata.year, metadata.series].filter(Boolean).join(' · ');
+function printDate(at?: string) {
+  return (
+    ' · Printed ' +
+    new Date(at || Date.now()).toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      timeZone: 'UTC',
+    })
   );
+}
+
+const symbolPattern = /[\u{1f000}-\u{1faff}]/u;
+const symbolsInMetadata = (book: BookDocument) => symbolPattern.test(book.metadata.title + authorLine(book));
+
+// The browser worker keeps a single live proof. Nothing crosses books or users
+// through persistent storage. Booklet imposition changes the DOM, so it opts out.
+type Proof = Omit<Awaited<ReturnType<typeof layoutBook>>, 'positionLabels' | 'positionWidthsChanged'> & {
+  composition: NonNullable<RenderResult['composition']>;
+};
+let live: { key: string; result: Proof; root: Element } | undefined;
+function proofKey(payload: LayoutInput) {
+  const { document: book, settings, assetBase, fontStack } = payload;
+  if (settings.printFormat === 'booklet') return;
+  // These settings affect only the overlay and the fixed, single-line date.
+  const {
+    borderStyle,
+    rich: { printDate, ...rich },
+    ...layout
+  } = settings;
+  return JSON.stringify([
+    assetBase,
+    fontStack,
+    book.id,
+    book.contentRevision,
+    book.sourceHash,
+    book.blocks,
+    book.assets,
+    book.sections,
+    book.navigation,
+    book.pageList,
+    book.publisherFonts,
+    Boolean(authorLine(book)),
+    symbolsInMetadata(book),
+    layout,
+    rich,
+  ]);
+}
+function refreshHeaders(payload: LayoutInput, proof: Proof) {
+  const { document: book } = payload;
+  for (const node of document.querySelectorAll('.book-title,.sheet-header-title'))
+    node.textContent = book.metadata.title;
+  const byline = document.querySelector('.book-byline');
+  if (byline) byline.textContent = authorLine(book);
+  const stats = document.querySelector('.book-stats');
+  if (stats) {
+    stats.querySelector('.print-date')?.remove();
+    if (payload.settings.rich.printDate) {
+      const stamp = document.createElement('span');
+      stamp.className = 'print-date';
+      stamp.textContent = printDate(payload.printedAt);
+      stats.append(stamp);
+    }
+  }
+  paintGuides(payload.settings, proof.cells);
+  const headers = document.querySelectorAll<HTMLElement>('.sheet-header');
+  let i = 0;
+  for (const cell of proof.cells)
+    if (cell.sheetHeader) {
+      const node = headers[i++];
+      const details = node.querySelector<HTMLElement>('.sheet-header-details')!;
+      details.textContent = [book.metadata.author || 'MicroBook', details.dataset.progress].join(' · ');
+      cell.sheetLabel = node.textContent || '';
+    }
+  return {
+    ...proof,
+    justificationMs: 0,
+    composition: { ...proof.composition, reused: true, passes: 0, trials: [] },
+  };
+}
+
+export async function renderBook(payload: LayoutInput): Promise<Proof> {
+  const key = proofKey(payload);
+  if (live && live.key === key && live.root.isConnected) return refreshHeaders(payload, live.result);
+  live = undefined;
+  const resources = new Map<string, Promise<string>>();
+  const arranged = resolveArtwork(payload.document, payload.settings);
+  let passes = 0;
+  // Retain only the best complete candidate. Unsuccessful trials do not print,
+  // encode images again, or require us to paginate the winning size a second time.
+  const winner = await fitType(payload.settings, async (fontSizePx, cellLimit) => {
+    const settings = { ...arranged, fontSizePx };
+    let labels: Record<number, string> | undefined;
+    if (settings.studio.targetSheets)
+      await (window as any).__microbookProgress?.(`Fitting at ${fontSizePx} px`);
+    try {
+      for (let pass = 0; pass < 8; pass++) {
+        passes++;
+        const { positionLabels, positionWidthsChanged, ...result } = await layoutBook({
+          ...payload,
+          settings,
+          cellLimit,
+          resources,
+          positionLabels: labels,
+        });
+        if (!positionWidthsChanged) {
+          return {
+            cells: result.cells.length,
+            value: {
+              result,
+              pages: Array.from(document.body.children),
+              styles: Array.from(document.head.querySelectorAll('style')),
+            },
+          };
+        }
+        labels = positionLabels;
+      }
+      throw new Error(
+        'Position headers did not settle. Turn off position headers or adjust text size and retry.',
+      );
+    } catch (error) {
+      if (error instanceof OverBudget) return;
+      throw error;
+    }
+  });
+  const { pages, styles, result } = winner.value;
+  if (!pages[0].isConnected) {
+    document.head.querySelectorAll('style').forEach((s) => s.remove());
+    document.head.append(...styles);
+    document.body.replaceChildren(...pages);
+    document.body.classList.remove('measuring');
+    void document.body.offsetHeight;
+    await Promise.all([document.fonts.ready, ...Array.from(document.images, (img) => img.decode())]);
+  }
+  const proof = {
+    ...result,
+    composition: {
+      fontSizePx: winner.sizePx,
+      targetSheets: payload.settings.studio.targetSheets,
+      trials: winner.trials,
+      passes,
+      reused: false,
+    },
+  };
+  paintGuides(payload.settings, proof.cells);
+  if (key) live = { key, result: proof, root: pages[0] };
+  return proof;
 }
 
 /** Called after pagination; adds only blank padding pages and assembly furniture. */
@@ -1423,6 +1732,7 @@ export function prepareBooklet(
     return [
       {
         blockId: img.closest<HTMLElement>('.image-group')?.dataset.block,
+        ppi: img.dataset.vector || !rect.width ? undefined : Math.round((96 * img.naturalWidth) / rect.width),
         page: pages.indexOf(page),
         x: (rect.x - bounds.x) * 0.75,
         y: (rect.y - bounds.y) * 0.75,

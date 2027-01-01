@@ -1,14 +1,14 @@
 # Physical-print refinements
 
-Rich uses continuous paragraphs and an inline image layout for new books. See [image output](IMAGE_OUTPUT.md) for color and toner settings.
+New Rich books use continuous paragraphs and **Fit by shape** for illustrations. See [image output](IMAGE_OUTPUT.md) for color and toner settings.
 
 - In **Content → Defaults**, choose an image layout and orientation for the book. Folded sheets offer Flourish, Inline, Full cell, Full two cells, and Full four cells. Booklets offer Flourish, Inline, and Full page.
 - A two-cell image reserves two neighboring cells on the same row. A four-cell image reserves a quadrant. When a spread cannot start in the current cell, it moves to a compatible position.
 - The first cell has no position header, including both halves of an opening two-cell illustration. Later row position headers remain optional.
-- **Advanced → Source page numbers** is off by default. These are the tiny original-edition page labels imported from EPUB, not note references. Actual notes and their references remain present.
+- **Navigation & references → Original page references** is off initially. **Links & notes** controls footnotes and endnotes separately. New books omit recognized note references by default.
 - **Advanced → Paragraphs → Blank line** adds one body-line-height gap between paragraphs. Continuous remains the default. New line and the adjustable paragraph-gap control are available for finer spacing.
 - Part and chapter headings have independent size, spacing, and upright/italic controls. Parts default to upright; chapters default to italic. Changing these controls does not change the physical body-text size.
-- Generated PDF text and rules are pure black, including Basic Markdown links/quotes and Rich position labels. Images retain original colors and resolution. The PDF audit checks actual vector text colors and permits source image lettering inside recorded image regions.
+- Generated text and rules use black ink. **Content → Defaults** controls color, contrast, size and orientation for pictures. New books start with the Gentle laser treatment.
 
 The Classic reference test still requires identical original text, cells, geometry, and reference pixels after removing the intentional justification and black-ink styling corrections. Basic's imported content and pagination algorithm are unchanged.
 
@@ -22,7 +22,7 @@ Physical validation still requires a duplex print at actual size, using the esta
 
 ## Fold lines and text clipping
 
-**Fold lines** controls the marks on paper. **Space at folds** controls extra space around folds. With fold lines set to **None**, Rich leaves a small inset around the text before pagination. Tight line spacing reserves additional room for taller letters at cell edges. Use **Update layout** to regenerate an older PDF.
+**Fold lines** only controls marks. The Rich grid stays aligned with the physical fractions of a Letter sheet. **Space at folds** reserves half the requested gap on each side of a crease. **Column gap** and the safety inset establish minimums. The larger clearance wins on each edge. Page margins reserve the outside edges. [Choose which folds to protect](BOOK_STUDIO.md#keep-folds-clear).
 
 The borderless regression in `tests/browser/fold-lines.spec.ts` compares print-media screenshots with cell clipping enabled and disabled. Matching images show that the cell edge removes no ink for the test fixture. To investigate a discrepancy on paper, start with the affected settings and the downloaded PDF. See [open verification work](VERIFICATION.md#open-verification-work).
 

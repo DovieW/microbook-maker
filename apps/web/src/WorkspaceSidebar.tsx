@@ -1,3 +1,4 @@
+import { PrintCheck } from './PrintCheck';
 import { PdfPagesPane } from './PdfPagesPane';
 import { useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -118,10 +119,13 @@ export function WorkspaceSidebar({ w, narrow }: { w: Workspace; narrow: boolean 
       </div>
       {(w.doc || w.error || w.busy || w.active) && (
         <div className="sidebar-action">
+          {tab !== 'books' && w.preview && !w.active && !w.busy && <PrintCheck w={w} />}
           {!w.busy && !w.active && (w.error || w.job?.error) && <p role="alert">{w.error || w.job?.error}</p>}
           {w.kept ? (
             <>
-              <span className="muted">Kept version</span>
+              <span className="muted">
+                {w.kept.proofOnly && !w.kept.saved ? 'Review proof' : 'Kept version'}
+              </span>
               <button onClick={w.returnCurrent}>Return to current</button>
               <button className="primary" onClick={w.useKeptSettings}>
                 Use these settings

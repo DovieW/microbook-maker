@@ -132,7 +132,15 @@ test('booklet PDFs retain linked notes and bookmarks with page-based references'
     },
   });
   const doc = await uploaded.json();
-  const base = { ...defaultSettings(), rich: newRichFeatures() };
+  const base = {
+    ...defaultSettings(),
+    rich: {
+      ...newRichFeatures(),
+      notes: 'section' as const,
+      internalReferences: true,
+      urls: 'inline' as const,
+    },
+  };
   const job = await render(request, doc.id, {
     ...base,
     printFormat: 'booklet',

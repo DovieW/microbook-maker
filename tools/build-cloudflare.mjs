@@ -53,6 +53,7 @@ if (app) {
   await build({
     ...common,
     entryPoints: ['apps/web/src/hosted/frame.ts'],
+    loader: { '.woff2': 'dataurl' },
     outfile: assets + '/hosted-frame.js',
     globalName: 'HostedRenderer',
   });
@@ -113,6 +114,10 @@ await fs.writeFile(
 );
 await fs.writeFile(
   `${root}/config.json`,
-  JSON.stringify({ buildContext: { isPreview: false }, accountId: process.env.CLOUDFLARE_ACCOUNT_ID }, null, 2),
+  JSON.stringify(
+    { buildContext: { isPreview: false }, accountId: process.env.CLOUDFLARE_ACCOUNT_ID },
+    null,
+    2,
+  ),
 );
 console.log(app ? 'Built the Cloudflare MicroBook app.' : 'Built the gated Cloudflare renderer preview.');

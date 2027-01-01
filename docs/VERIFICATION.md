@@ -20,6 +20,15 @@ The multi-side Classic fixture verifies all 42 occupied cells across 3 printed s
 
 Record release-specific results and limitations in `RELEASE_NOTES.md`. See the [release checklist](RELEASE_CHECKLIST.md) for publication checks.
 
+## Book Studio
+
+Run `npm run check` after `npm ci --ignore-scripts` for type checks, unit tests, the Classic tests and a build. The container adds the controlled browser and print dependencies. The browser suite can be split into four runs with `npm run mb -- test --ui-shard 1/4` through `4/4`. Run every shard.
+
+- `tests/studio.test.ts` checks physical insets, fitting bounds, preserved settings, image planning, reports and note handling.
+- `tests/browser/studio.spec.ts` covers the controls, API and JSON client. It rasterizes printed guides independently, measures white space, checks numbered lists against progress labels and extracts PDF text.
+- `tests/browser/image-gap-filling.spec.ts` exercises chart credits, spread placement, paragraph range continuity and clickable image annotations.
+- The [hosted harness](PUBLIC_HOSTING.md) checks the browser-only build locally. Run `tests/browser/pdf-hosted.spec.ts` against it with `MB_HOSTED_TEST=1` and `MB_TEST_URL` set to the local harness URL.
+
 ## Open verification work
 
 - Compare the reported print spill against the original and regenerated PDFs at the affected sheet, side, and cell. Record the browser and settings, then turn any reproducible failure into a synthetic fixture. Track fold bounds and print readiness in [#67](https://github.com/DovieW/microbook-maker/issues/67) and [#68](https://github.com/DovieW/microbook-maker/issues/68).

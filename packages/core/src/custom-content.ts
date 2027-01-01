@@ -12,6 +12,8 @@ export const customTextSchema = z.object({
 export type CustomTextInput = z.input<typeof customTextSchema>;
 
 export interface CustomImageInput {
+  width?: number;
+  height?: number;
   id: string;
   assetId: string;
   title: string;
@@ -131,6 +133,8 @@ export function addCustomImage(doc: BookDocument, input: CustomImageInput): Book
     id: input.assetId,
     path: input.path,
     mediaType: input.mediaType,
+    width: input.width,
+    height: input.height,
     alt: input.alt.trim() || title,
     custom: true,
   };

@@ -16,25 +16,35 @@ export function imageLocations(
     if (cell.continuationOf !== undefined) continue;
     for (const id of cell.blockIds) if (!cells.has(id)) cells.set(id, cell);
   }
-  return doc.blocks.flatMap((block, index) => {
+  const assets = new Map(doc.assets.map((a) => [a.id, a]));
+  const sections = new Map(doc.sections.map((s) => [s.id, s.title]));
+  const regions = new Map(result?.imageRegions?.map((r) => [r.blockId, r]));
+  // Fill missing image locations in two linear passes. A book with thousands
+  // of excluded images should not walk the rest of the book for each one.
+  const next = new Map<string, NonNullable<RenderResult['cells']>[number]>();
+  let neighbor: NonNullable<RenderResult['cells']>[number] | undefined;
+  for (let i = doc.blocks.length - 1; i >= 0; i--) {
+    const b = doc.blocks[i];
+    neighbor = cells.get(b.id) || neighbor;
+    if (neighbor && b.kind === 'image') next.set(b.id, neighbor);
+  }
+  neighbor = undefined;
+  return doc.blocks.flatMap((block) => {
+    neighbor = cells.get(block.id) || neighbor;
     if (block.kind !== 'image') return [];
     const heading = imageHeadingTreatment(doc, block, settings);
     if (heading && !includeHeadings && !settings?.imageTreatments?.[block.id]) return [];
     const cell = cells.get(block.id);
-    let context = cell;
-    if (!context) {
-      for (let i = index + 1; i < doc.blocks.length && !context; i++) context = cells.get(doc.blocks[i].id);
-      for (let i = index - 1; i >= 0 && !context; i--) context = cells.get(doc.blocks[i].id);
-    }
+    const context = cell || next.get(block.id) || neighbor;
     return [
       {
         block,
         heading,
         cell,
         context,
-        region: result?.imageRegions?.find((r) => r.blockId === block.id),
-        section: doc.sections.find((s) => s.id === block.sectionId)?.title || block.source,
-        asset: doc.assets.find((a) => a.id === block.assetId),
+        region: regions.get(block.id),
+        section: sections.get(block.sectionId) || block.source,
+        asset: assets.get(block.assetId!),
       },
     ];
   });

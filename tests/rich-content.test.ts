@@ -15,7 +15,15 @@ it('preserves anchors, note groups, hierarchy, source identity, and configurable
     expect(doc.pageList?.[0].label).toBe('7');
     expect(doc.blocks.some((b) => b.passage === 'poetry')).toBe(true);
     const original = JSON.stringify(doc);
-    const settings = { ...defaultSettings(), rich: newRichFeatures() };
+    const settings = {
+      ...defaultSettings(),
+      rich: {
+        ...newRichFeatures(),
+        notes: 'chapter' as const,
+        urls: 'inline' as const,
+        internalReferences: true,
+      },
+    };
     const result = prepareRichContent(doc, settings);
     expect(JSON.stringify(doc)).toBe(original);
     expect(result.blocks.filter((b) => blockText(b).includes('NOTE-BODY'))).toHaveLength(1);
@@ -25,7 +33,7 @@ it('preserves anchors, note groups, hierarchy, source identity, and configurable
     expect(result.blocks.map(blockText).join('\n')).toContain(
       '(https://example.com/articles?edition=1#details)',
     );
-    for (const mode of ['chapter', 'book', 'paragraph', 'source'] as const) {
+    for (const mode of ['chapter', 'section', 'book', 'paragraph', 'source'] as const) {
       const options = { ...settings, rich: { ...settings.rich, urls: 'book' as const, notes: mode } };
       const prepared = prepareRichContent(doc, options);
       expect(prepared.blocks.filter((b) => blockText(b).includes('NOTE-BODY'))).toHaveLength(1);
@@ -55,12 +63,13 @@ it('keeps linked captions, table URLs and excluded-note references in source ord
     });
     const settings = {
       ...defaultSettings(),
-      rich: newRichFeatures(),
+      rich: { ...newRichFeatures(), notes: 'chapter', urls: 'inline' } as const,
       selectedSections: doc.sections.filter((s) => s.id !== 'notes').map((s) => s.id),
     };
     const result = prepareRichContent(doc, settings);
     const index = result.blocks.findIndex((b) => b.id === image.id);
     expect(result.blocks[index + 1].captionFor).toBe(image.id);
+    expect(result.blocks[index + 2].captionFor).toBe(image.id);
     expect(result.blocks[index + 2].inlines.map((i) => i.text).join('')).toContain(
       '(https://example.org/picture)',
     );
@@ -101,7 +110,7 @@ it('does not print locations for linked chapter headings', async () => {
 
     const result = prepareRichContent(doc, {
       ...defaultSettings(),
-      rich: { ...newRichFeatures(), contents: 'publisher' },
+      rich: { ...newRichFeatures(), contents: 'publisher', internalReferences: true },
     });
     const preparedHeading = result.blocks.find((b) => b.id === heading.id)!;
     const preparedParagraph = result.blocks.find((b) => b.id === paragraph.id)!;

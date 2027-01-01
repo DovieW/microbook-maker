@@ -1,4 +1,5 @@
 import { renderPdfPages } from '../../core/src/pdf';
+import { version } from '../../../package.json';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { readFileSync, existsSync } from 'node:fs';
@@ -109,7 +110,7 @@ export async function fingerprint(): Promise<Record<string, string>> {
     source: hash(Buffer.concat(sources)),
     pretextClassic: '0.0.6',
     pretextBook: '0.0.8',
-    renderer: '1.0.0',
+    renderer: version,
   };
 }
 export async function render(
@@ -225,6 +226,7 @@ export async function render(
       await page.goto(`${baseUrl}/__renderer/${classic ? 'classic' : 'book'}`);
     let cells: CellMap[];
     let booklet: RenderResult['booklet'];
+    let composition: RenderResult['composition'];
     let destinations: RenderResult['destinations'];
     let navigation: RenderResult['navigation'];
     let sectionRegions: RenderResult['sectionRegions'];
@@ -402,6 +404,7 @@ export async function render(
       cells = layout.cells;
       coverage = layout.coverage;
       measurementCache = layout.measurementCache;
+      composition = layout.composition;
     }
     let readingOffset = 0;
     for (const cell of cells) {
@@ -415,6 +418,7 @@ export async function render(
     // Printing uses pure black vector text, including Basic's inherited Markdown styles.
     // This cosmetic layer is separate from the frozen Basic layout and from image assets.
     await page.evaluate(() => {
+      document.getElementById('microbook-print-ink')?.remove();
       const ink = document.createElement('style');
       ink.id = 'microbook-print-ink';
       ink.textContent =
@@ -481,6 +485,10 @@ export async function render(
         return [
           {
             blockId: img.closest<HTMLElement>('.image-group')?.dataset.block,
+            ppi:
+              img.dataset.vector || !rect.width
+                ? undefined
+                : Math.round((96 * img.naturalWidth) / rect.width),
             page: pages.indexOf(page),
             x: (rect.x - bounds.x) * 0.75,
             y: (rect.y - bounds.y) * 0.75,
@@ -492,6 +500,7 @@ export async function render(
     });
     const result: RenderResult = {
       booklet,
+      composition,
       destinations,
       navigation,
       sectionRegions,

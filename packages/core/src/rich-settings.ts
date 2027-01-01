@@ -12,7 +12,8 @@ export const richFeaturesSchema = z.object({
   urls: z.enum(['hidden', 'inline', 'chapter', 'book']).default('hidden'),
   internalReferences: z.boolean().default(false),
   clickableLinks: z.boolean().default(false),
-  notes: z.enum(['legacy', 'chapter', 'paragraph', 'book', 'source']).default('legacy'),
+  notes: z.enum(['legacy', 'off', 'section', 'chapter', 'paragraph', 'book', 'source']).default('legacy'),
+  noteScale: z.number().min(0.7).max(1.2).default(1),
   passages: z.boolean().default(false),
   passageTypes: z
     .array(z.enum(['quote', 'epigraph', 'letter', 'poetry', 'aside']))
@@ -30,9 +31,9 @@ export const newRichFeatures = (): RichFeatures =>
   richFeaturesSchema.parse({
     contents: 'compact',
     bookmarks: true,
-    urls: 'inline',
-    internalReferences: true,
+    urls: 'hidden',
+    internalReferences: false,
     clickableLinks: true,
-    notes: 'chapter',
+    notes: 'off',
     passages: true,
   });

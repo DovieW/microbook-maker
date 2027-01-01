@@ -25,13 +25,11 @@ test('hosted PDF import and booklet generation stay in-browser', async ({ page }
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/');
-  await page
-    .getByLabel('Import book', { exact: true })
-    .setInputFiles({
-      name: 'sample.pdf',
-      mimeType: 'application/pdf',
-      buffer: Buffer.from(await pdf.save()),
-    });
+  await page.getByLabel('Import book', { exact: true }).setInputFiles({
+    name: 'sample.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from(await pdf.save()),
+  });
   await ready(page);
   await expect(page.getByRole('button', { name: 'Basic', exact: true })).toBeDisabled();
   await page.getByRole('combobox', { name: 'Print format', exact: true }).click();
@@ -59,4 +57,58 @@ test('hosted PDF import and booklet generation stay in-browser', async ({ page }
   await expect(page.getByRole('button', { name: 'Rich', exact: true })).toBeDisabled();
   expect(cloudRequests).toBe(0);
   expect(errors).toEqual([]);
+});
+
+test('hosted history backfills older jobs without losing a book or resending print data', async ({
+  page,
+}) => {
+  test.skip(!process.env.MB_HOSTED_TEST, 'Run against the built hosted frontend harness');
+  let requests = 0;
+  page.on('request', (req) => {
+    if (req.url().includes('/_cloud/print')) requests++;
+  });
+  await page.goto('/');
+  await page.getByLabel('Import book', { exact: true }).setInputFiles({
+    name: 'talk.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from('# Talk notes\n\n' + 'Pair each example with a concrete result. '.repeat(76)),
+  });
+  await ready(page);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Layouts').click();
+  await page.getByRole('button', { name: /Talk notes/ }).click();
+  await button('Apply').click();
+  const id = await ready(page);
+  await button('Print check').click();
+  await expect(page.getByRole('dialog')).toContainText('Target of 1 sheet met');
+  await button('Close print check').click();
+  const issued = requests;
+  const n = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open('microbook-temporary-v1');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const n = await new Promise<number>((resolve, reject) => {
+      const tx = db.transaction('records', 'readwrite'),
+        records = tx.objectStore('records');
+      const keys = records.getAllKeys(IDBKeyRange.bound('summary:', 'summary:\uffff'));
+      keys.onsuccess = () => keys.result.forEach((key) => records.delete(key));
+      tx.oncomplete = () => resolve(keys.result.length);
+      tx.onabort = () => reject(tx.error);
+    });
+    db.close();
+    return n;
+  });
+  expect(n).toBeGreaterThanOrEqual(2);
+  await page.reload();
+  expect(await ready(page)).toBe(id);
+  const rows = await page.evaluate(async () => (await fetch('/api/documents')).json());
+  const entry = rows
+    .flatMap((row: { renders: unknown[] }) => row.renders)
+    .find((r: { id: string }) => r.id === id);
+  expect(entry.result.sheets).toBe(1);
+  expect(entry.result.cells).toBeUndefined();
+  expect(rows[0].blocks).toBeUndefined();
+  expect(requests).toBe(issued);
 });

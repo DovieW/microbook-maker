@@ -15,6 +15,7 @@ export async function api<T>(url: string, options?: RequestInit): Promise<T> {
         ...(history && { cache: 'no-store' }),
         signal: options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
         headers: {
+          'X-Microbook-View': 'editor',
           ...(options?.body && !(options.body instanceof FormData)
             ? { 'Content-Type': 'application/json' }
             : {}),
